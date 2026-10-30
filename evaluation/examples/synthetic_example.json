@@ -1,0 +1,374 @@
+{
+  "schema_version": "1.0.0",
+  "document": {
+    "document_id": "SYNTHETIC-YOUTH-001",
+    "title": "2026 가상 청년 생활도약 지원사업 모집 안내",
+    "local_file": "evaluation/examples/synthetic_notice.txt",
+    "source_url": "https://example.com/synthetic-youth-support",
+    "acquired_date": "2026-10-31"
+  },
+  "fields": {
+    "eligibility_conditions": [
+      {
+        "item_id": "EL-001",
+        "item_status": "present",
+        "source_value": "신청일 기준 만 19세 이상 34세 이하인 가상시 거주 청년",
+        "normalized_value": {
+          "subject": "신청자",
+          "attribute": "연령",
+          "comparator": "between",
+          "value": "19-34",
+          "unit": "세",
+          "condition": "신청일 기준 가상시 거주 청년",
+          "exceptions": []
+        },
+        "evidence_quote": "신청일 기준 만 19세 이상 34세 이하인 가상시 거주 청년이 신청할 수 있습니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "1. 신청 자격",
+          "paragraph_index": 4,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "만 19세 이상 34세 이하",
+          "location_note": "합성 원문의 5번째 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      }
+    ],
+    "periods": [
+      {
+        "item_id": "PER-001",
+        "item_status": "present",
+        "source_value": "2026년 11월 2일 09:00부터 2026년 11월 20일 17:00까지",
+        "normalized_value": {
+          "date_type": "date_range",
+          "start_iso": "2026-11-02T09:00:00+09:00",
+          "end_iso": "2026-11-20T17:00:00+09:00",
+          "timezone": "Asia/Seoul",
+          "precision": "minute",
+          "conflict_values": [],
+          "relative_to_event": null,
+          "offset_value": null,
+          "offset_unit": null,
+          "boundary": null,
+          "notes": "온라인 신청 기간"
+        },
+        "evidence_quote": "온라인 신청 기간은 2026년 11월 2일 09:00부터 2026년 11월 20일 17:00까지입니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "2. 신청 기간",
+          "paragraph_index": 7,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "온라인 신청 기간",
+          "location_note": "합성 원문의 8번째 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      }
+    ],
+    "final_deadlines": [
+      {
+        "item_id": "DL-001",
+        "item_status": "present",
+        "source_value": "2026년 11월 20일까지(마감 시각 별도 안내)",
+        "normalized_value": {
+          "date_type": "time_unspecified",
+          "start_iso": "2026-11-20",
+          "end_iso": "2026-11-20",
+          "timezone": null,
+          "precision": "date",
+          "conflict_values": [],
+          "relative_to_event": null,
+          "offset_value": null,
+          "offset_unit": null,
+          "boundary": null,
+          "notes": "마감 날짜는 명시되었으나 시각은 별도 안내"
+        },
+        "evidence_quote": "최종 신청일은 2026년 11월 20일까지이며, 마감 시각은 별도 안내합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "2. 신청 기간",
+          "paragraph_index": 8,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "마감 시각은 별도 안내",
+          "location_note": "합성 원문의 9번째 줄"
+        },
+        "review_required": true,
+        "review_reasons": [
+          "date_incomplete"
+        ],
+        "review_note": "최종 날짜는 확정되지만 마감 시각을 문서만으로 정규화할 수 없습니다."
+      },
+      {
+        "item_id": "DL-002",
+        "item_status": "present",
+        "source_value": "선정 통보 후 5일 이내",
+        "normalized_value": {
+          "date_type": "relative_deadline",
+          "start_iso": null,
+          "end_iso": null,
+          "timezone": null,
+          "precision": "date",
+          "conflict_values": [],
+          "relative_to_event": "선정 통보",
+          "offset_value": 5,
+          "offset_unit": "day",
+          "boundary": "within",
+          "notes": "사용계획 확인 기한"
+        },
+        "evidence_quote": "선정 통보 후 5일 이내에 지원금 사용계획을 확인해야 합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "4. 신청 방법 및 후속 조치",
+          "paragraph_index": 16,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "선정 통보 후 5일 이내",
+          "location_note": "합성 원문의 마지막 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      }
+    ],
+    "required_documents": [
+      {
+        "item_id": "DOC-001",
+        "item_status": "present",
+        "source_value": "주민등록초본",
+        "normalized_value": {
+          "name": "주민등록초본",
+          "requiredness": "conditional",
+          "condition": "거주 증빙 대안 중 하나",
+          "alternative_group_id": "RESIDENCE_PROOF",
+          "alternative_set_operator": "any_of",
+          "alternative_bundle_id": "PUBLIC_RECORD",
+          "bundle_operator": "all_of",
+          "alternative_clause_id": "RESIDENCE_RECORD",
+          "clause_operator": "any_of",
+          "accepted_formats": [
+            "PDF"
+          ],
+          "preferred_format": "PDF",
+          "document_medium": [],
+          "issuer": "가상 공공기관",
+          "recency_requirement": null
+        },
+        "evidence_quote": "거주 증빙은 주민등록초본 또는 (가상기숙사 입주확인서와 가상기숙사 운영확인서) 중 한 묶음을 제출합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "3. 제출 서류",
+          "paragraph_index": 11,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "주민등록초본",
+          "location_note": "합성 원문의 12번째 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      },
+      {
+        "item_id": "DOC-002",
+        "item_status": "present",
+        "source_value": "가상기숙사 입주확인서",
+        "normalized_value": {
+          "name": "가상기숙사 입주확인서",
+          "requiredness": "conditional",
+          "condition": "기숙사 서류 묶음을 선택한 경우 필수",
+          "alternative_group_id": "RESIDENCE_PROOF",
+          "alternative_set_operator": "any_of",
+          "alternative_bundle_id": "DORMITORY_RECORDS",
+          "bundle_operator": "all_of",
+          "alternative_clause_id": "OCCUPANCY_CONFIRMATION",
+          "clause_operator": "any_of",
+          "accepted_formats": [
+            "PDF"
+          ],
+          "preferred_format": "PDF",
+          "document_medium": [],
+          "issuer": "가상기숙사",
+          "recency_requirement": null
+        },
+        "evidence_quote": "거주 증빙은 주민등록초본 또는 (가상기숙사 입주확인서와 가상기숙사 운영확인서) 중 한 묶음을 제출합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "3. 제출 서류",
+          "paragraph_index": 11,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "가상기숙사 입주확인서",
+          "location_note": "합성 원문의 12번째 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      },
+      {
+        "item_id": "DOC-003",
+        "item_status": "present",
+        "source_value": "가상기숙사 운영확인서",
+        "normalized_value": {
+          "name": "가상기숙사 운영확인서",
+          "requiredness": "conditional",
+          "condition": "기숙사 서류 묶음을 선택한 경우 필수",
+          "alternative_group_id": "RESIDENCE_PROOF",
+          "alternative_set_operator": "any_of",
+          "alternative_bundle_id": "DORMITORY_RECORDS",
+          "bundle_operator": "all_of",
+          "alternative_clause_id": "OPERATOR_CONFIRMATION",
+          "clause_operator": "any_of",
+          "accepted_formats": [
+            "PDF"
+          ],
+          "preferred_format": "PDF",
+          "document_medium": [],
+          "issuer": "가상기숙사",
+          "recency_requirement": null
+        },
+        "evidence_quote": "거주 증빙은 주민등록초본 또는 (가상기숙사 입주확인서와 가상기숙사 운영확인서) 중 한 묶음을 제출합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "3. 제출 서류",
+          "paragraph_index": 11,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "가상기숙사 운영확인서",
+          "location_note": "합성 원문의 12번째 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      }
+    ],
+    "application_methods": [
+      {
+        "item_id": "MET-001",
+        "item_status": "present",
+        "source_value": "가상청년포털에서 온라인으로 신청",
+        "normalized_value": {
+          "channel": "online",
+          "endpoint": "https://example.com/synthetic-youth-portal",
+          "actor": "신청자",
+          "prohibited_channels": [],
+          "notes": "실재하지 않는 공개 검증용 포털"
+        },
+        "evidence_quote": "가상청년포털에서 온라인으로 신청합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "4. 신청 방법 및 후속 조치",
+          "paragraph_index": 14,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "가상청년포털",
+          "location_note": "합성 원문의 15번째 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      }
+    ],
+    "required_actions": [
+      {
+        "item_id": "ACT-001",
+        "item_status": "present",
+        "source_value": "제출 서류를 첨부하고 개인정보 이용에 동의",
+        "normalized_value": {
+          "action": "제출 서류 첨부 및 개인정보 이용 동의",
+          "actor": "신청자",
+          "timing_relation": "during_application",
+          "due_date": null,
+          "mandatory": true,
+          "condition": null,
+          "dependency_item_ids": [
+            "DOC-001",
+            "DOC-002",
+            "DOC-003",
+            "MET-001"
+          ],
+          "notes": "거주 증빙은 대안 묶음 중 하나를 선택"
+        },
+        "evidence_quote": "신청자는 제출 서류를 첨부하고 개인정보 이용에 동의해야 합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "4. 신청 방법 및 후속 조치",
+          "paragraph_index": 15,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "제출 서류를 첨부",
+          "location_note": "합성 원문의 16번째 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      },
+      {
+        "item_id": "ACT-002",
+        "item_status": "present",
+        "source_value": "선정 통보 후 5일 이내에 지원금 사용계획 확인",
+        "normalized_value": {
+          "action": "지원금 사용계획 확인",
+          "actor": "선정자",
+          "timing_relation": "after_selection",
+          "due_date": {
+            "date_type": "relative_deadline",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "relative_to_event": "선정 통보",
+            "offset_value": 5,
+            "offset_unit": "day",
+            "boundary": "within",
+            "notes": "선정 통보일을 기준으로 계산"
+          },
+          "mandatory": true,
+          "condition": "선정된 경우",
+          "dependency_item_ids": [
+            "DL-002"
+          ],
+          "notes": null
+        },
+        "evidence_quote": "선정 통보 후 5일 이내에 지원금 사용계획을 확인해야 합니다.",
+        "source_location": {
+          "locator_type": "web_context",
+          "page": null,
+          "section": "4. 신청 방법 및 후속 조치",
+          "paragraph_index": 16,
+          "table_index": null,
+          "cell": null,
+          "image_region": null,
+          "locator_text": "지원금 사용계획",
+          "location_note": "합성 원문의 마지막 줄"
+        },
+        "review_required": false,
+        "review_reasons": [],
+        "review_note": null
+      }
+    ]
+  }
+}

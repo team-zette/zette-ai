@@ -211,6 +211,20 @@ tempCodeRunnerFile.py
 # PyPI configuration file
 .pypirc
 
+# Private evaluation data
+/evaluation/documents/originals/
+/evaluation/labels/ground_truth/
+/evaluation/evidence_text/
+/evaluation/examples/Y01_youth_moving_brokerage_support_answer.json
+/evaluation/scripts/build_labels.py
+
+# Environment variants
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
+
 # Marimo
 marimo/_static/
 marimo/_lsp/

@@ -25,7 +25,8 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-현재 테스트 코드는 Python 기본 라이브러리만 사용합니다.
+기본 테스트 코드는 Python 표준 라이브러리를 사용하며, 평가 검증에는
+`requirements.txt`의 `jsonschema` 패키지가 필요합니다.
 
 ### 5. 환경변수 설정
 
@@ -45,9 +46,42 @@ python main.py
 
 정상 실행 시 `status: success`가 포함된 JSON이 출력됩니다.
 
+## macOS 환경 설정
+
+기존 Windows PowerShell 절차와 동일한 프로젝트 루트에서 실행합니다.
+
+```bash
+python3 --version
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp .env.example .env
+python main.py
+```
+
+## 평가 기능
+
+`evaluation/`은 JSON Schema v1.0.0, 공개 합성 예시, 공통 검증 코드와
+비공개 실제 데이터셋용 검증기를 관리합니다. 데이터 배치와 공개·비공개
+정책은 [`evaluation/README.md`](evaluation/README.md)를 참고하세요.
+
+공개 합성 예시는 원본 문서 없이 검증할 수 있습니다.
+
+```bash
+python evaluation/validators/validate_examples.py
+```
+
+실제 데이터셋 검증에는 Git에서 제외된 원본 12건과 정답 라벨 12건이
+필요합니다.
+
+```bash
+python evaluation/validators/validate_dataset.py
+```
+
 ### 7. 주요 파일
 
 - `main.py`: 테스트 실행 코드
 - `samples/sample.txt`: 가상 테스트 문서
 - `requirements.txt`: Python 패키지 목록
 - `.env.example`: 환경변수 예시
+- `evaluation/`: 문서 정보 추출 평가 스키마와 검증 도구
