@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0.0",
+  "document": {
+    "document_id": "SYNTHETIC-EDGE-CASES",
+    "title": "스키마 표현력 검증용 합성 사례",
+    "local_file": "synthetic-only",
+    "source_url": "https://example.local/synthetic-edge-cases",
+    "acquired_date": "2026-10-29"
+  },
+  "fields": {
+    "eligibility_conditions": [
+      {
+        "item_id": "EL-001", "item_status": "not_found", "source_value": null, "normalized_value": null,
+        "evidence_quote": null,
+        "source_location": {"locator_type": "document_scope", "page": null, "section": null, "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": null, "location_note": "문서 전체 확인"},
+        "review_required": false, "review_reasons": [], "review_note": null
+      }
+    ],
+    "periods": [
+      {
+        "item_id": "PER-001", "item_status": "present", "source_value": "상시 접수",
+        "normalized_value": {"date_type": "ongoing", "start_iso": null, "end_iso": null, "timezone": null, "precision": "unknown", "conflict_values": [], "notes": "상시"},
+        "evidence_quote": "상시 접수",
+        "source_location": {"locator_type": "pdf_text", "page": 1, "section": "접수기간", "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": "상시 접수", "location_note": null},
+        "review_required": false, "review_reasons": [], "review_note": null
+      },
+      {
+        "item_id": "PER-002", "item_status": "present", "source_value": "예산 소진 시까지 선착순",
+        "normalized_value": {"date_type": "first_come_first_served", "start_iso": null, "end_iso": null, "timezone": null, "precision": "unknown", "conflict_values": [], "notes": "예산 소진 조건이 종료를 결정"},
+        "evidence_quote": "예산 소진 시까지 선착순",
+        "source_location": {"locator_type": "pdf_text", "page": 1, "section": "접수기간", "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": "선착순", "location_note": null},
+        "review_required": false, "review_reasons": [], "review_note": null
+      },
+      {
+        "item_id": "PER-003", "item_status": "present", "source_value": "내년 봄 예정",
+        "normalized_value": {"date_type": "ambiguous", "start_iso": null, "end_iso": null, "timezone": null, "precision": "unknown", "conflict_values": [], "notes": "연도와 월·일을 확정할 수 없음"},
+        "evidence_quote": "내년 봄 예정",
+        "source_location": {"locator_type": "pdf_text", "page": 2, "section": "일정", "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": "내년 봄", "location_note": null},
+        "review_required": true, "review_reasons": ["ambiguous_source", "date_incomplete"], "review_note": "기준 시점과 봄의 범위가 정의되지 않았다."
+      },
+      {
+        "item_id": "PER-004", "item_status": "present", "source_value": "본문 6월 30일 / 표 7월 1일",
+        "normalized_value": {"date_type": "conflict", "start_iso": null, "end_iso": null, "timezone": null, "precision": "date", "conflict_values": ["2026-06-30", "2026-07-01"], "notes": "동일 문서 내부 충돌"},
+        "evidence_quote": "본문: 6월 30일까지 / 일정표: 7월 1일까지",
+        "source_location": {"locator_type": "document_scope", "page": null, "section": "본문 및 일정표", "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": null, "location_note": "두 위치의 동등한 근거가 충돌"},
+        "review_required": true, "review_reasons": ["conflicting_source"], "review_note": "우선 적용할 근거를 문서만으로 결정할 수 없다."
+      }
+    ],
+    "final_deadlines": [
+      {
+        "item_id": "DL-001", "item_status": "present", "source_value": "2026년 11월 15일까지",
+        "normalized_value": {"date_type": "time_unspecified", "start_iso": "2026-11-15", "end_iso": "2026-11-15", "timezone": null, "precision": "date", "conflict_values": [], "notes": "마감 시각 미기재"},
+        "evidence_quote": "2026년 11월 15일까지",
+        "source_location": {"locator_type": "pdf_text", "page": 1, "section": "마감", "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": "11월 15일", "location_note": null},
+        "review_required": true, "review_reasons": ["date_incomplete"], "review_note": "날짜는 확정되지만 접수 종료 시각이 없다."
+      }
+    ],
+    "required_documents": [
+      {
+        "item_id": "DOC-001", "item_status": "insufficient_evidence", "source_value": "관련 증빙 제출", "normalized_value": null,
+        "evidence_quote": "관련 증빙 제출",
+        "source_location": {"locator_type": "pdf_text", "page": 3, "section": "제출서류", "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": "관련 증빙", "location_note": null},
+        "review_required": true, "review_reasons": ["evidence_insufficient"], "review_note": "증빙의 명칭과 발급처가 특정되지 않았다."
+      }
+    ],
+    "application_methods": [
+      {
+        "item_id": "MET-001", "item_status": "not_found", "source_value": null, "normalized_value": null,
+        "evidence_quote": null,
+        "source_location": {"locator_type": "document_scope", "page": null, "section": null, "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": null, "location_note": "문서 전체 확인"},
+        "review_required": false, "review_reasons": [], "review_note": null
+      }
+    ],
+    "required_actions": [
+      {
+        "item_id": "ACT-001", "item_status": "not_applicable", "source_value": null, "normalized_value": null,
+        "evidence_quote": null,
+        "source_location": {"locator_type": "document_scope", "page": null, "section": null, "paragraph_index": null, "table_index": null, "cell": null, "image_region": null, "locator_text": null, "location_note": "행동 지시가 없는 단순 결과 공지라는 가정"},
+        "review_required": false, "review_reasons": [], "review_note": null
+      }
+    ]
+  }
+}
