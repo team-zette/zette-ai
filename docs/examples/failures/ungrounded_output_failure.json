@@ -1,0 +1,44 @@
+{
+  "contract_schema_version": "0.1.1",
+  "result_schema_version": "1.0.0",
+  "status": "failure",
+  "request_context": {
+    "analysis_job_id": "job_failure_evidence_001",
+    "attempt_id": "attempt_failure_evidence_001_01",
+    "ai_execution_id": "ai_execution_evidence_001"
+  },
+  "file": {
+    "original_filename": "synthetic_notice.pdf",
+    "declared_media_type": "application/pdf",
+    "detected_media_type": "application/pdf",
+    "detected_file_type": "pdf",
+    "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+  },
+  "error": {
+    "category": "output_validation",
+    "code": "OUTPUT_VALIDATION_FAILED",
+    "message": "추출값을 뒷받침하는 근거 인용문을 원문에서 확인할 수 없습니다.",
+    "retryable": true,
+    "requires_reupload": false,
+    "failed_stage": "output_validation"
+  },
+  "execution_metadata": {
+    "analysis_version": "0.1.0-dev.1",
+    "gemini_model_id": "models/gemini-example",
+    "preprocessing_version": "0.1.0-dev.1",
+    "inference_call_count": 1,
+    "usage_status": "complete",
+    "input_tokens": 1320,
+    "started_at": "2026-10-31T11:03:00+09:00",
+    "failed_at": "2026-10-31T11:03:03.800+09:00",
+    "total_duration_ms": 3800,
+    "stage_durations": {
+      "input_validation": {"status": "completed", "duration_ms": 30},
+      "parsing": {"status": "completed", "duration_ms": 220},
+      "ocr": {"status": "skipped", "duration_ms": 0},
+      "preprocessing": {"status": "completed", "duration_ms": 100},
+      "inference": {"status": "completed", "duration_ms": 3300},
+      "output_validation": {"status": "failed", "duration_ms": 150}
+    }
+  }
+}

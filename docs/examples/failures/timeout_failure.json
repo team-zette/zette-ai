@@ -1,0 +1,44 @@
+{
+  "contract_schema_version": "0.1.1",
+  "result_schema_version": "1.0.0",
+  "status": "failure",
+  "request_context": {
+    "analysis_job_id": "job_failure_timeout_001",
+    "attempt_id": "attempt_failure_timeout_001_01",
+    "ai_execution_id": "ai_execution_timeout_001"
+  },
+  "file": {
+    "original_filename": "large_notice.pdf",
+    "declared_media_type": "application/pdf",
+    "detected_media_type": "application/pdf",
+    "detected_file_type": "pdf",
+    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "error": {
+    "category": "timeout",
+    "code": "EXECUTION_TIMEOUT",
+    "message": "AI 실행이 전달받은 실행 제한시간 안에 완료되지 못했습니다.",
+    "retryable": true,
+    "requires_reupload": false,
+    "failed_stage": "inference"
+  },
+  "execution_metadata": {
+    "analysis_version": "0.1.0-dev.1",
+    "gemini_model_id": "models/gemini-example",
+    "preprocessing_version": "0.1.0-dev.1",
+    "inference_call_count": 1,
+    "usage_status": "not_available",
+    "input_tokens": null,
+    "started_at": "2026-10-31T11:04:00+09:00",
+    "failed_at": "2026-10-31T11:06:55+09:00",
+    "total_duration_ms": 175000,
+    "stage_durations": {
+      "input_validation": {"status": "completed", "duration_ms": 50},
+      "parsing": {"status": "completed", "duration_ms": 300},
+      "ocr": {"status": "skipped", "duration_ms": 0},
+      "preprocessing": {"status": "completed", "duration_ms": 200},
+      "inference": {"status": "failed", "duration_ms": 174450},
+      "output_validation": {"status": "not_started", "duration_ms": 0}
+    }
+  }
+}

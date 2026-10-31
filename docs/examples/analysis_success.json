@@ -1,0 +1,316 @@
+{
+  "contract_schema_version": "0.1.1",
+  "result_schema_version": "1.0.0",
+  "status": "success",
+  "request_context": {
+    "analysis_job_id": "job_synthetic_001",
+    "attempt_id": "attempt_synthetic_001_01",
+    "ai_execution_id": null
+  },
+  "file": {
+    "original_filename": "sample_contract_notice.pdf",
+    "declared_media_type": "application/pdf",
+    "detected_file_type": "pdf",
+    "detected_media_type": "application/pdf",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  "analysis_result": {
+    "fields": {
+      "eligibility_conditions": [
+        {
+          "item_id": "EL-001",
+          "item_status": "not_found",
+          "source_value": null,
+          "normalized_value": null,
+          "evidence_quote": null,
+          "source_location": {
+            "locator_type": "document_scope",
+            "page": null,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": null,
+            "location_note": "문서 전체에서 신청 자격 조건을 찾지 못함"
+          },
+          "review_required": false,
+          "review_reasons": [],
+          "review_note": null
+        }
+      ],
+      "periods": [
+        {
+          "item_id": "PER-001",
+          "item_status": "present",
+          "source_value": "2027년 봄에 후속 프로그램 운영 예정",
+          "normalized_value": {
+            "date_type": "ambiguous",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "relative_to_event": null,
+            "offset_value": null,
+            "offset_unit": null,
+            "boundary": null,
+            "notes": "봄의 시작·종료 월일을 문서만으로 확정할 수 없음"
+          },
+          "evidence_quote": "후속 프로그램은 2027년 봄에 운영할 예정입니다.",
+          "source_location": {
+            "locator_type": "pdf_text",
+            "page": 1,
+            "section": "후속 프로그램",
+            "paragraph_index": 2,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": "2027년 봄",
+            "location_note": "본문 세 번째 문단"
+          },
+          "review_required": true,
+          "review_reasons": ["ambiguous_source"],
+          "review_note": "계절 표현만으로 정확한 시작일과 종료일을 정할 수 없습니다."
+        }
+      ],
+      "final_deadlines": [
+        {
+          "item_id": "DL-001",
+          "item_status": "present",
+          "source_value": "2026년 11월 10일까지",
+          "normalized_value": {
+            "date_type": "time_unspecified",
+            "start_iso": "2026-11-10",
+            "end_iso": "2026-11-10",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "relative_to_event": null,
+            "offset_value": null,
+            "offset_unit": null,
+            "boundary": null,
+            "notes": "마감 날짜는 명시되었으나 시각은 없음"
+          },
+          "evidence_quote": "2026년 11월 10일까지 사업계획서와 개인정보 이용 동의서를 이메일로 제출해야 합니다.",
+          "source_location": {
+            "locator_type": "pdf_text",
+            "page": 1,
+            "section": "제출 안내",
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": "2026년 11월 10일까지",
+            "location_note": "본문 첫 번째 문단"
+          },
+          "review_required": true,
+          "review_reasons": ["date_incomplete"],
+          "review_note": "접수 마감 시각을 문서만으로 확정할 수 없습니다."
+        }
+      ],
+      "required_documents": [
+        {
+          "item_id": "DOC-001",
+          "item_status": "present",
+          "source_value": "사업계획서",
+          "normalized_value": {
+            "name": "사업계획서",
+            "requiredness": "required",
+            "condition": null,
+            "alternative_group_id": null,
+            "alternative_set_operator": null,
+            "alternative_bundle_id": null,
+            "bundle_operator": null,
+            "alternative_clause_id": null,
+            "clause_operator": null,
+            "accepted_formats": [],
+            "preferred_format": null,
+            "document_medium": [],
+            "issuer": "신청자",
+            "recency_requirement": null
+          },
+          "evidence_quote": "2026년 11월 10일까지 사업계획서와 개인정보 이용 동의서를 이메일로 제출해야 합니다.",
+          "source_location": {
+            "locator_type": "pdf_text",
+            "page": 1,
+            "section": "제출 안내",
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": "사업계획서",
+            "location_note": "본문 첫 번째 문단"
+          },
+          "review_required": false,
+          "review_reasons": [],
+          "review_note": null
+        },
+        {
+          "item_id": "DOC-002",
+          "item_status": "present",
+          "source_value": "개인정보 이용 동의서",
+          "normalized_value": {
+            "name": "개인정보 이용 동의서",
+            "requiredness": "required",
+            "condition": null,
+            "alternative_group_id": null,
+            "alternative_set_operator": null,
+            "alternative_bundle_id": null,
+            "bundle_operator": null,
+            "alternative_clause_id": null,
+            "clause_operator": null,
+            "accepted_formats": [],
+            "preferred_format": null,
+            "document_medium": [],
+            "issuer": "신청자",
+            "recency_requirement": null
+          },
+          "evidence_quote": "2026년 11월 10일까지 사업계획서와 개인정보 이용 동의서를 이메일로 제출해야 합니다.",
+          "source_location": {
+            "locator_type": "pdf_text",
+            "page": 1,
+            "section": "제출 안내",
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": "개인정보 이용 동의서",
+            "location_note": "본문 첫 번째 문단"
+          },
+          "review_required": false,
+          "review_reasons": [],
+          "review_note": null
+        }
+      ],
+      "application_methods": [
+        {
+          "item_id": "MET-001",
+          "item_status": "present",
+          "source_value": "이메일로 제출",
+          "normalized_value": {
+            "channel": "email",
+            "endpoint": "apply@example.local",
+            "actor": "신청자",
+            "prohibited_channels": [],
+            "notes": "공개 검증용 가상 이메일 주소"
+          },
+          "evidence_quote": "접수 이메일은 apply@example.local입니다.",
+          "source_location": {
+            "locator_type": "pdf_text",
+            "page": 1,
+            "section": "제출 안내",
+            "paragraph_index": 1,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": "apply@example.local",
+            "location_note": "본문 두 번째 문단"
+          },
+          "review_required": false,
+          "review_reasons": [],
+          "review_note": null
+        }
+      ],
+      "required_actions": [
+        {
+          "item_id": "ACT-001",
+          "item_status": "present",
+          "source_value": "사업계획서를 이메일로 제출",
+          "normalized_value": {
+            "action": "사업계획서 이메일 제출",
+            "actor": "신청자",
+            "timing_relation": "during_application",
+            "due_date": null,
+            "mandatory": true,
+            "condition": null,
+            "dependency_item_ids": ["DL-001", "DOC-001", "MET-001"],
+            "notes": null
+          },
+          "evidence_quote": "2026년 11월 10일까지 사업계획서와 개인정보 이용 동의서를 이메일로 제출해야 합니다.",
+          "source_location": {
+            "locator_type": "pdf_text",
+            "page": 1,
+            "section": "제출 안내",
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": "사업계획서와 개인정보 이용 동의서를 이메일로 제출",
+            "location_note": "본문 첫 번째 문단"
+          },
+          "review_required": false,
+          "review_reasons": [],
+          "review_note": null
+        },
+        {
+          "item_id": "ACT-002",
+          "item_status": "present",
+          "source_value": "개인정보 이용 동의서를 이메일로 제출",
+          "normalized_value": {
+            "action": "개인정보 이용 동의서 이메일 제출",
+            "actor": "신청자",
+            "timing_relation": "during_application",
+            "due_date": null,
+            "mandatory": true,
+            "condition": null,
+            "dependency_item_ids": ["DL-001", "DOC-002", "MET-001"],
+            "notes": null
+          },
+          "evidence_quote": "2026년 11월 10일까지 사업계획서와 개인정보 이용 동의서를 이메일로 제출해야 합니다.",
+          "source_location": {
+            "locator_type": "pdf_text",
+            "page": 1,
+            "section": "제출 안내",
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "image_region": null,
+            "locator_text": "사업계획서와 개인정보 이용 동의서를 이메일로 제출",
+            "location_note": "본문 첫 번째 문단"
+          },
+          "review_required": false,
+          "review_reasons": [],
+          "review_note": null
+        }
+      ]
+    }
+  },
+  "execution_metadata": {
+    "analysis_version": "0.1.0-dev.1",
+    "gemini_model_id": "models/gemini-example",
+    "preprocessing_version": "0.1.0-dev.1",
+    "inference_call_count": 1,
+    "usage_status": "complete",
+    "input_tokens": 1842,
+    "started_at": "2026-10-31T10:00:00+09:00",
+    "completed_at": "2026-10-31T10:00:05+09:00",
+    "total_duration_ms": 5000,
+    "stage_durations": {
+      "input_validation": {
+        "status": "completed",
+        "duration_ms": 75
+      },
+      "parsing": {
+        "status": "completed",
+        "duration_ms": 320
+      },
+      "ocr": {
+        "status": "skipped",
+        "duration_ms": 0
+      },
+      "preprocessing": {
+        "status": "completed",
+        "duration_ms": 180
+      },
+      "inference": {
+        "status": "completed",
+        "duration_ms": 4280
+      },
+      "output_validation": {
+        "status": "completed",
+        "duration_ms": 145
+      }
+    }
+  }
+}

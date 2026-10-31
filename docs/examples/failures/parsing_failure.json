@@ -1,0 +1,44 @@
+{
+  "contract_schema_version": "0.1.1",
+  "result_schema_version": "1.0.0",
+  "status": "failure",
+  "request_context": {
+    "analysis_job_id": "job_failure_parsing_001",
+    "attempt_id": "attempt_failure_parsing_001_01",
+    "ai_execution_id": null
+  },
+  "file": {
+    "original_filename": "damaged_notice.docx",
+    "declared_media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "detected_media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "detected_file_type": "docx",
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "error": {
+    "category": "parsing",
+    "code": "PARSING_FAILED",
+    "message": "지원 형식으로 감지되었지만 문서 구조를 읽을 수 없습니다.",
+    "retryable": false,
+    "requires_reupload": true,
+    "failed_stage": "parsing"
+  },
+  "execution_metadata": {
+    "analysis_version": "0.1.0-dev.1",
+    "gemini_model_id": null,
+    "preprocessing_version": "0.1.0-dev.1",
+    "inference_call_count": 0,
+    "usage_status": "not_available",
+    "input_tokens": null,
+    "started_at": "2026-10-31T11:00:00+09:00",
+    "failed_at": "2026-10-31T11:00:00.220+09:00",
+    "total_duration_ms": 220,
+    "stage_durations": {
+      "input_validation": {"status": "completed", "duration_ms": 40},
+      "parsing": {"status": "failed", "duration_ms": 180},
+      "ocr": {"status": "not_started", "duration_ms": 0},
+      "preprocessing": {"status": "not_started", "duration_ms": 0},
+      "inference": {"status": "not_started", "duration_ms": 0},
+      "output_validation": {"status": "not_started", "duration_ms": 0}
+    }
+  }
+}

@@ -78,6 +78,17 @@ python evaluation/validators/validate_examples.py
 python evaluation/validators/validate_dataset.py
 ```
 
+## AI 모듈 계약
+
+백엔드와 AI 모듈의 책임 경계, 동기·비동기 연동안, 후속 협의 항목은
+[`docs/ai_module_contract.md`](docs/ai_module_contract.md)에 정리되어 있습니다.
+성공 결과의 상세 구조와 예시는
+[`docs/success_result_contract.md`](docs/success_result_contract.md)를 참고하세요.
+실패 오류군, 재시도·재업로드 신호와 예시는
+[`docs/failure_result_contract.md`](docs/failure_result_contract.md)를 참고하세요.
+확정된 계약 인덱스와 검증 결과는
+[`docs/contract_v0.1.md`](docs/contract_v0.1.md)에 정리되어 있습니다.
+
 ### 7. 주요 파일
 
 - `main.py`: 테스트 실행 코드
@@ -85,3 +96,7 @@ python evaluation/validators/validate_dataset.py
 - `requirements.txt`: Python 패키지 목록
 - `.env.example`: 환경변수 예시
 - `evaluation/`: 문서 정보 추출 평가 스키마와 검증 도구
+- `docs/ai_module_contract.md`: AI 모듈 입출력 범위와 책임 경계 초안
+- `docs/success_result_contract.md`: 성공 결과·근거·실행 메타데이터 계약
+- `docs/failure_result_contract.md`: 실패·오류·예외와 후속 판단 신호 계약
+- `docs/contract_v0.1.md`: 입출력 계약 `v0.1` 인덱스와 최종 검증 결과

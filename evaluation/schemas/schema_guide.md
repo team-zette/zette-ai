@@ -18,6 +18,7 @@
 4. `evidence_quote`는 값을 뒷받침하는 최소한의 연속 원문으로 작성하며, 설명을 섞지 않는다.
 5. 정규화값은 원문의 의미를 넓히지 않는다. 추론이 필요한 경우 `review_required=true`로 표시한다.
 6. 문서 밖 웹페이지의 정보가 필요하면 별도 항목으로 만들고 `locator_type=web_context` 및 `cross_document_dependency`를 기록한다.
+7. `not_applicable`은 필드 전체에 대한 결론이므로 해당 배열의 유일한 항목으로만 사용한다. `not_found`는 원칙적으로 유일한 항목이지만, 접수기간은 없고 사업기간은 있는 경우처럼 서로 다른 하위 범위를 가리키면 `present`·`insufficient_evidence`와 공존할 수 있다. 이때 `location_note`에 찾지 못한 범위를 명시한다.
 
 ## 6개 핵심 필드
 
@@ -70,7 +71,29 @@
 
 월·연도만 있는 경우 `precision`을 `month`·`year`로 기록하고 모르는 일자를 임의로 채우지 않는다. `ambiguous`와 `conflict`는 원칙적으로 검토 대상으로 지정한다.
 
+`open_ended`의 알려진 경계가 연·월까지만 주어졌다면 `start_iso` 또는
+`end_iso`에 각각 `YYYY`, `YYYY-MM`을 기록하고 `precision`을 `year`, `month`로
+맞춘다. 완결된 단일 날짜가 연·월까지만 주어진 경우 현재 1.0.0에서는 원문을
+`source_value`에 보존하고 `ambiguous`와 검토 사유로 표현한다. 이를 별도
+정규화 유형으로 추가하는 변경은 다음 결과 스키마 마이너 버전에서 검토한다.
+
+검토 사유는 최소한 다음처럼 상태·날짜 유형과 맞아야 한다.
+
+| 상태·날짜 유형 | 필수 검토 사유 |
+|---|---|
+| `insufficient_evidence` | `evidence_insufficient` |
+| `time_unspecified` | `date_incomplete` |
+| `ambiguous` | 원인에 따라 `ambiguous_source`, `date_incomplete`, `missing_context`, `normalization_uncertain` 중 하나 |
+| `conflict` | `conflicting_source` |
+
 상대기한은 `relative_to_event`, `offset_value`, `offset_unit`, `boundary`를 모두 기록한다. 예를 들어 “결과 통보일로부터 10일 이내”는 기준 사건 `결과 통보`, 오프셋 `10`, 단위 `day`, 경계 `within`으로 기록한다.
+
+JSON Schema는 날짜 유형별 필수값, ISO `date`·`date-time` 형식과 고정
+`precision`을 우선 검사한다. 의미 검증은 Schema를 통과한 값에 대해 시작·종료
+순서와 두 경계의 정밀도 일치를 검사한다. `date_range`는 시작일만 명시되고 종료
+시각이 명시된 원문처럼 날짜와 오프셋 포함 날짜·시간의 혼합을 허용한다. 이때
+달력 날짜 기준으로 순서를 비교하고 `precision=minute`을 사용한다. 두 경계가
+모두 날짜면 `precision=date`, 하나 이상 날짜·시간이면 `precision=minute`이다.
 
 ## 제출서류 정규화
 
