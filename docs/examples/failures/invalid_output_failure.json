@@ -1,0 +1,44 @@
+{
+  "contract_schema_version": "0.1.1",
+  "result_schema_version": "1.0.0",
+  "status": "failure",
+  "request_context": {
+    "analysis_job_id": "job_failure_output_001",
+    "attempt_id": "attempt_failure_output_001_01",
+    "ai_execution_id": "ai_execution_output_001"
+  },
+  "file": {
+    "original_filename": "synthetic_notice.pdf",
+    "declared_media_type": "application/pdf",
+    "detected_media_type": "application/pdf",
+    "detected_file_type": "pdf",
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "error": {
+    "category": "output_validation",
+    "code": "OUTPUT_VALIDATION_FAILED",
+    "message": "Gemini 응답을 결과 스키마에 맞는 객체로 검증할 수 없습니다.",
+    "retryable": true,
+    "requires_reupload": false,
+    "failed_stage": "output_validation"
+  },
+  "execution_metadata": {
+    "analysis_version": "0.1.0-dev.1",
+    "gemini_model_id": "models/gemini-example",
+    "preprocessing_version": "0.1.0-dev.1",
+    "inference_call_count": 1,
+    "usage_status": "complete",
+    "input_tokens": 1200,
+    "started_at": "2026-10-31T11:02:00+09:00",
+    "failed_at": "2026-10-31T11:02:03.410+09:00",
+    "total_duration_ms": 3410,
+    "stage_durations": {
+      "input_validation": {"status": "completed", "duration_ms": 30},
+      "parsing": {"status": "completed", "duration_ms": 200},
+      "ocr": {"status": "skipped", "duration_ms": 0},
+      "preprocessing": {"status": "completed", "duration_ms": 100},
+      "inference": {"status": "completed", "duration_ms": 3000},
+      "output_validation": {"status": "failed", "duration_ms": 80}
+    }
+  }
+}

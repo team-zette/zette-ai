@@ -1,0 +1,44 @@
+{
+  "contract_schema_version": "0.1.1",
+  "result_schema_version": "1.0.0",
+  "status": "failure",
+  "request_context": {
+    "analysis_job_id": "job_failure_ocr_001",
+    "attempt_id": "attempt_failure_ocr_001_01",
+    "ai_execution_id": "ai_execution_ocr_001"
+  },
+  "file": {
+    "original_filename": "scanned_notice.png",
+    "declared_media_type": "image/png",
+    "detected_media_type": "image/png",
+    "detected_file_type": "image",
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "error": {
+    "category": "ocr",
+    "code": "OCR_FAILED",
+    "message": "OCR 처리기가 일시적으로 텍스트를 반환하지 못했습니다.",
+    "retryable": true,
+    "requires_reupload": false,
+    "failed_stage": "ocr"
+  },
+  "execution_metadata": {
+    "analysis_version": "0.1.0-dev.1",
+    "gemini_model_id": null,
+    "preprocessing_version": "0.1.0-dev.1",
+    "inference_call_count": 0,
+    "usage_status": "not_available",
+    "input_tokens": null,
+    "started_at": "2026-10-31T11:01:00+09:00",
+    "failed_at": "2026-10-31T11:01:01.230+09:00",
+    "total_duration_ms": 1230,
+    "stage_durations": {
+      "input_validation": {"status": "completed", "duration_ms": 30},
+      "parsing": {"status": "skipped", "duration_ms": 0},
+      "ocr": {"status": "failed", "duration_ms": 1200},
+      "preprocessing": {"status": "not_started", "duration_ms": 0},
+      "inference": {"status": "not_started", "duration_ms": 0},
+      "output_validation": {"status": "not_started", "duration_ms": 0}
+    }
+  }
+}

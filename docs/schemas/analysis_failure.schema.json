@@ -1,0 +1,362 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/schemas/analysis-failure-0.1.1.json",
+  "title": "Zette AI 분석 실패 결과",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_schema_version",
+    "result_schema_version",
+    "status",
+    "request_context",
+    "file",
+    "error",
+    "execution_metadata"
+  ],
+  "properties": {
+    "contract_schema_version": {
+      "const": "0.1.1"
+    },
+    "result_schema_version": {
+      "const": "1.0.0"
+    },
+    "status": {
+      "const": "failure"
+    },
+    "request_context": {
+      "$ref": "#/$defs/request_context"
+    },
+    "file": {
+      "$ref": "#/$defs/file_metadata"
+    },
+    "error": {
+      "$ref": "#/$defs/error"
+    },
+    "execution_metadata": {
+      "$ref": "#/$defs/execution_metadata"
+    }
+  },
+  "$defs": {
+    "nonempty_string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["analysis_job_id", "attempt_id", "ai_execution_id"],
+      "properties": {
+        "analysis_job_id": {
+          "$ref": "#/$defs/nonempty_string"
+        },
+        "attempt_id": {
+          "$ref": "#/$defs/nonempty_string"
+        },
+        "ai_execution_id": {
+          "type": ["string", "null"],
+          "minLength": 1
+        }
+      }
+    },
+    "file_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "original_filename",
+        "declared_media_type",
+        "detected_media_type",
+        "detected_file_type",
+        "sha256"
+      ],
+      "properties": {
+        "original_filename": {
+          "$ref": "#/$defs/nonempty_string"
+        },
+        "declared_media_type": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "detected_media_type": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "detected_file_type": {
+          "enum": ["pdf", "docx", "hwp", "image", null]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "category",
+        "code",
+        "message",
+        "retryable",
+        "requires_reupload",
+        "failed_stage"
+      ],
+      "properties": {
+        "category": {
+          "enum": [
+            "input_validation",
+            "parsing",
+            "ocr",
+            "inference",
+            "output_validation",
+            "timeout",
+            "internal"
+          ]
+        },
+        "code": {
+          "enum": [
+            "INPUT_VALIDATION_FAILED",
+            "PARSING_FAILED",
+            "OCR_FAILED",
+            "INFERENCE_FAILED",
+            "OUTPUT_VALIDATION_FAILED",
+            "EXECUTION_TIMEOUT",
+            "INTERNAL_ERROR"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "requires_reupload": {
+          "type": "boolean"
+        },
+        "failed_stage": {
+          "$ref": "#/$defs/stage_name"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"category": {"const": "input_validation"}},
+            "required": ["category"]
+          },
+          "then": {
+            "properties": {"code": {"const": "INPUT_VALIDATION_FAILED"}}
+          }
+        },
+        {
+          "if": {
+            "properties": {"category": {"const": "parsing"}},
+            "required": ["category"]
+          },
+          "then": {
+            "properties": {"code": {"const": "PARSING_FAILED"}}
+          }
+        },
+        {
+          "if": {
+            "properties": {"category": {"const": "ocr"}},
+            "required": ["category"]
+          },
+          "then": {
+            "properties": {"code": {"const": "OCR_FAILED"}}
+          }
+        },
+        {
+          "if": {
+            "properties": {"category": {"const": "inference"}},
+            "required": ["category"]
+          },
+          "then": {
+            "properties": {"code": {"const": "INFERENCE_FAILED"}}
+          }
+        },
+        {
+          "if": {
+            "properties": {"category": {"const": "output_validation"}},
+            "required": ["category"]
+          },
+          "then": {
+            "properties": {"code": {"const": "OUTPUT_VALIDATION_FAILED"}}
+          }
+        },
+        {
+          "if": {
+            "properties": {"category": {"const": "timeout"}},
+            "required": ["category"]
+          },
+          "then": {
+            "properties": {"code": {"const": "EXECUTION_TIMEOUT"}}
+          }
+        },
+        {
+          "if": {
+            "properties": {"category": {"const": "internal"}},
+            "required": ["category"]
+          },
+          "then": {
+            "properties": {"code": {"const": "INTERNAL_ERROR"}}
+          }
+        }
+      ]
+    },
+    "stage_name": {
+      "enum": [
+        "input_validation",
+        "parsing",
+        "ocr",
+        "preprocessing",
+        "inference",
+        "output_validation"
+      ]
+    },
+    "stage_timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "duration_ms"],
+      "properties": {
+        "status": {
+          "enum": ["not_started", "completed", "skipped", "failed"]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "해당 단계 계측 구간의 누적 시간. 단계 합계는 전체 실행시간과 다를 수 있다."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": ["not_started", "skipped"]
+              }
+            },
+            "required": ["status"]
+          },
+          "then": {
+            "properties": {
+              "duration_ms": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "stage_durations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input_validation",
+        "parsing",
+        "ocr",
+        "preprocessing",
+        "inference",
+        "output_validation"
+      ],
+      "properties": {
+        "input_validation": {"$ref": "#/$defs/stage_timing"},
+        "parsing": {"$ref": "#/$defs/stage_timing"},
+        "ocr": {"$ref": "#/$defs/stage_timing"},
+        "preprocessing": {"$ref": "#/$defs/stage_timing"},
+        "inference": {"$ref": "#/$defs/stage_timing"},
+        "output_validation": {"$ref": "#/$defs/stage_timing"}
+      }
+    },
+    "execution_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "analysis_version",
+        "gemini_model_id",
+        "preprocessing_version",
+        "inference_call_count",
+        "usage_status",
+        "input_tokens",
+        "started_at",
+        "failed_at",
+        "total_duration_ms",
+        "stage_durations"
+      ],
+      "properties": {
+        "analysis_version": {"$ref": "#/$defs/nonempty_string"},
+        "gemini_model_id": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "preprocessing_version": {"$ref": "#/$defs/nonempty_string"},
+        "inference_call_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usage_status": {
+          "enum": ["not_available", "partial", "complete"]
+        },
+        "input_tokens": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "failed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "total_duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "실행 시작부터 실패 결과 확정까지 독립 측정한 전체 벽시계 경과시간."
+        },
+        "stage_durations": {"$ref": "#/$defs/stage_durations"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"inference_call_count": {"const": 0}},
+            "required": ["inference_call_count"]
+          },
+          "then": {
+            "properties": {
+              "gemini_model_id": {"type": "null"},
+              "input_tokens": {"type": "null"},
+              "usage_status": {"const": "not_available"}
+            }
+          },
+          "else": {
+            "properties": {
+              "gemini_model_id": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {"usage_status": {"const": "not_available"}},
+            "required": ["usage_status"]
+          },
+          "then": {
+            "properties": {"input_tokens": {"type": "null"}}
+          },
+          "else": {
+            "properties": {
+              "input_tokens": {"type": "integer", "minimum": 0}
+            }
+          }
+        }
+      ]
+    }
+  }
+}
