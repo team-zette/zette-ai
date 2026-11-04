@@ -81,7 +81,11 @@ def extract_image_text(file_path: str) -> dict:
                     "bbox": [x, y, x + w, y + h],
                     "confidence": float(data["conf"][i]),
                 })
-
+            if not blocks:
+                raise ValueError(
+                    "OCR로 읽을 수 있는 텍스트를 찾지 못했습니다. "
+                    "이미지 품질이나 문서 내용을 확인해 주세요."
+                )
             return {
                 "page": 1,
                 "text": " ".join(block["text"] for block in blocks),
