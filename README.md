@@ -100,3 +100,59 @@ python evaluation/validators/validate_dataset.py
 - `docs/success_result_contract.md`: 성공 결과·근거·실행 메타데이터 계약
 - `docs/failure_result_contract.md`: 실패·오류·예외와 후속 판단 신호 계약
 - `docs/contract_v0.1.md`: 입출력 계약 `v0.1` 인덱스와 최종 검증 결과
+
+## 문서 파싱 및 OCR 모듈
+
+PDF, 이미지, DOCX, HWP 문서에서 텍스트와 원문 위치 정보를 추출하는 기본 모듈입니다.
+
+### 지원 파일 형식
+
+| 파일 형식 | 처리 방식 |
+|---|---|
+| PDF | PyMuPDF, 스캔 페이지는 Tesseract OCR |
+| PNG/JPG/JPEG | Tesseract OCR |
+| DOCX | python-docx |
+| HWP 5.x | olefile 기반 본문 추출 |
+| HWPX | 현재 미지원 |
+
+### 설치 방법
+
+Python 3.12 환경에서 다음 명령어를 실행합니다.
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+이미지 및 스캔 PDF 분석을 위해 Tesseract OCR 프로그램을 별도로 설치해야 합니다.
+
+한국어(`kor`)와 영어(`eng`) 언어 데이터도 필요합니다.
+
+Tesseract 실행 파일은 다음 순서로 탐색합니다.
+
+1. `TESSERACT_CMD` 환경변수
+2. 시스템 `PATH`
+3. Windows 기본 설치 경로
+
+Windows에서 별도 경로를 사용하는 경우 PowerShell에서 다음과 같이 지정할 수 있습니다.
+
+```powershell
+$env:TESSERACT_CMD = "C:\Program Files\Tesseract-OCR\tesseract.exe"
+```
+
+### 실행 예시
+
+프로젝트 루트에서 실행합니다.
+
+```powershell
+python -c "from parser.document_parser import parse_document; print(parse_document('samples/test.pdf'))"
+```
+
+테스트 파일은 로컬에 별도로 준비해야 합니다.
+
+### 현재 한계
+
+- OCR 결과의 띄어쓰기 및 문장 정확도는 문서 품질에 따라 달라질 수 있습니다.
+- HWP의 표·특수 구조 및 텍스트 누락 여부는 추가 검증이 필요합니다.
+- 현재 파서 응답은 내부 테스트용이며, 최종 AI 성공·실패 JSON 계약과의 통합은 후속 작업입니다.
+
+자세한 구현 현황과 테스트 결과는 `docs/document_parsing_ocr.md`를 참고합니다.

@@ -1,15 +1,43 @@
 
+
+import os
+import shutil
 from pathlib import Path
 
 import pytesseract
 from PIL import Image, UnidentifiedImageError
 from pytesseract import Output
 
-# Windows에 설치한 Tesseract 실행 파일 경로
-pytesseract.pytesseract.tesseract_cmd = (
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-)
 
+def configure_tesseract():
+    """환경에 맞는 Tesseract 실행 경로를 설정한다."""
+
+    # 1순위: 사용자가 지정한 환경변수
+    tesseract_path = os.getenv("TESSERACT_CMD")
+
+    # 2순위: 시스템 PATH에 등록된 실행 파일
+    if not tesseract_path:
+        tesseract_path = shutil.which("tesseract")
+
+    # 3순위: Windows 기본 설치 경로
+    if not tesseract_path and os.name == "nt":
+        default_path = Path(
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        )
+        if default_path.is_file():
+            tesseract_path = str(default_path)
+
+    if not tesseract_path:
+        raise RuntimeError(
+            "Tesseract OCR을 찾을 수 없습니다. "
+            "Tesseract를 설치하고 PATH 또는 "
+            "TESSERACT_CMD 환경변수를 설정해 주세요."
+        )
+
+    pytesseract.pytesseract.tesseract_cmd = tesseract_path
+
+
+configure_tesseract()
 
 def extract_image_text(file_path: str) -> dict:
     """이미지에서 한글·영문 텍스트와 위치 정보를 추출한다."""
