@@ -4,6 +4,7 @@ from pathlib import Path
 from parser.pdf_parser import extract_pdf_text
 from parser.docx_parser import extract_docx_text
 from parser.image_ocr import extract_image_text
+from parser.hwp_parser import extract_hwp_text
 
 
 def parse_document(file_path: str) -> dict:
@@ -32,6 +33,15 @@ def parse_document(file_path: str) -> dict:
                 "file_type": "docx",
                 "result": result,
             }
+        if extension == ".hwp":
+            result = extract_hwp_text(str(path))
+            return {
+                "status": "success",
+                "file_type": "hwp",
+                "result": result,
+            }
+
+        
 
         if extension in (".png", ".jpg", ".jpeg"):
             result = extract_image_text(str(path))
