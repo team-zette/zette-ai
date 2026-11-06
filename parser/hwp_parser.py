@@ -1,4 +1,3 @@
-
 from pathlib import Path
 import re
 import struct
@@ -6,14 +5,15 @@ import zlib
 
 import olefile
 
+from parser.errors import ParserError
+
 
 def decode_hwp_paragraph(payload: bytes) -> str:
-    """HWP 문단의 제어 코드를 건너뛰고 일반 텍스트를 추출한다."""
+    """HWP 제어 코드를 건너뛰고 UTF-16 텍스트를 추출한다."""
 
     chars = []
     i = 0
 
-    # 추가 데이터를 포함하는 HWP 제어 문자
     extended_controls = {
         0x0001, 0x0002, 0x0003,
         0x000B, 0x000C,
@@ -26,15 +26,48 @@ def decode_hwp_paragraph(payload: bytes) -> str:
     while i + 1 < len(payload):
         code = struct.unpack_from("<H", payload, i)[0]
 
+        # 확장 제어 문자: 총 16바이트
         if code in extended_controls:
-            # 확장 제어 문자는 총 8 UTF-16 코드 단위(16바이트)
+            if i + 16 > len(payload):
+                raise ParserError(
+                    "손상된 HWP 제어 문자 데이터입니다.",
+                    reason="CORRUPTED_FILE",
+                )
+
             i += 16
             continue
 
         if code == 0x0009:
             chars.append("\t")
+
         elif code in (0x000A, 0x000D):
             chars.append("\n")
+
+        elif 0xD800 <= code <= 0xDBFF:
+            # UTF-16 상위 서로게이트
+            if i + 3 < len(payload):
+                next_code = struct.unpack_from(
+                    "<H", payload, i + 2
+                )[0]
+
+                if 0xDC00 <= next_code <= 0xDFFF:
+                    codepoint = (
+                        0x10000
+                        + ((code - 0xD800) << 10)
+                        + (next_code - 0xDC00)
+                    )
+
+                    chars.append(chr(codepoint))
+                    i += 4
+                    continue
+
+            # 짝이 없는 상위 서로게이트
+            chars.append("\uFFFD")
+
+        elif 0xDC00 <= code <= 0xDFFF:
+            # 짝이 없는 하위 서로게이트
+            chars.append("\uFFFD")
+
         elif code >= 0x0020:
             chars.append(chr(code))
 
@@ -49,10 +82,15 @@ def extract_hwp_text(file_path: str) -> dict:
     path = Path(file_path)
 
     if not path.is_file():
-        raise FileNotFoundError(f"파일을 찾을 수 없습니다: {file_path}")
+        raise FileNotFoundError(
+            f"파일을 찾을 수 없습니다: {file_path}"
+        )
 
     if not olefile.isOleFile(str(path)):
-        raise ValueError("올바른 HWP 파일이 아닙니다.")
+        raise ParserError(
+            "올바른 HWP 파일이 아닙니다.",
+            reason="CORRUPTED_FILE",
+        )
 
     blocks = []
 
@@ -60,17 +98,27 @@ def extract_hwp_text(file_path: str) -> dict:
         with olefile.OleFileIO(str(path)) as hwp:
             header = hwp.openstream("FileHeader").read()
 
-            if header[:17] != b"HWP Document File":
-                raise ValueError("지원하지 않는 HWP 형식입니다.")
+            if (
+                len(header) < 37
+                or header[:17] != b"HWP Document File"
+            ):
+                raise ParserError(
+                    "지원하지 않거나 손상된 HWP 형식입니다.",
+                    reason="CORRUPTED_FILE",
+                )
 
             if header[36] & 0x02:
-                raise ValueError("암호화된 HWP 파일은 지원하지 않습니다.")
+                raise ParserError(
+                    "암호화된 HWP 파일은 지원하지 않습니다.",
+                    reason="PASSWORD_PROTECTED",
+                )
 
             is_compressed = bool(header[36] & 0x01)
 
             sections = sorted(
                 (
-                    item for item in hwp.listdir()
+                    item
+                    for item in hwp.listdir()
                     if len(item) == 2
                     and item[0] == "BodyText"
                     and re.fullmatch(r"Section\d+", item[1])
@@ -79,7 +127,10 @@ def extract_hwp_text(file_path: str) -> dict:
             )
 
             if not sections:
-                raise ValueError("HWP 본문 섹션을 찾을 수 없습니다.")
+                raise ParserError(
+                    "HWP 본문 섹션을 찾을 수 없습니다.",
+                    reason="CORRUPTED_FILE",
+                )
 
             for section_path in sections:
                 section_name = section_path[1]
@@ -102,14 +153,21 @@ def extract_hwp_text(file_path: str) -> dict:
 
                     if size == 0xFFF:
                         if offset + 4 > len(data):
-                            raise ValueError("손상된 HWP 레코드입니다.")
+                            raise ParserError(
+                                "손상된 HWP 레코드입니다.",
+                                reason="CORRUPTED_FILE",
+                            )
+
                         size = struct.unpack_from(
                             "<I", data, offset
                         )[0]
                         offset += 4
 
                     if offset + size > len(data):
-                        raise ValueError("손상된 HWP 레코드입니다.")
+                        raise ParserError(
+                            "손상된 HWP 레코드입니다.",
+                            reason="CORRUPTED_FILE",
+                        )
 
                     payload = data[offset:offset + size]
                     offset += size
@@ -121,7 +179,10 @@ def extract_hwp_text(file_path: str) -> dict:
                     paragraph_index += 1
 
                     if len(payload) % 2:
-                        continue
+                        raise ParserError(
+                            "손상된 HWP 문단 데이터입니다.",
+                            reason="CORRUPTED_FILE",
+                        )
 
                     text = decode_hwp_paragraph(payload)
 
@@ -134,11 +195,14 @@ def extract_hwp_text(file_path: str) -> dict:
                         })
 
         return {
-            "text": "\n".join(b["text"] for b in blocks),
+            "text": "\n".join(
+                block["text"] for block in blocks
+            ),
             "blocks": blocks,
         }
 
-    except (OSError, zlib.error, struct.error) as exc:
-        raise ValueError(
-            "HWP 파일을 읽거나 압축 해제할 수 없습니다."
+    except (OSError, zlib.error, struct.error, KeyError) as exc:
+        raise ParserError(
+            "HWP 파일을 읽거나 압축 해제할 수 없습니다.",
+            reason="CORRUPTED_FILE",
         ) from exc
