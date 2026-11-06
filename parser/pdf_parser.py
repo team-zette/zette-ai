@@ -174,6 +174,7 @@ def _group_lines(
     image_size=None,
     flipped=False,
     scale=OCR_SCALE,
+    page=None,
 ):
     lines = {}
 
@@ -222,14 +223,17 @@ def _group_lines(
                 max(by1, y1),
             ]
 
-    return [
-        {
+    results = []
+    for line in lines.values():
+        bbox = pymupdf.Rect(line["bbox"])
+        if page is not None and page.rotation:
+            bbox = bbox * page.derotation_matrix
+        results.append({
             "text": " ".join(line["words"]),
-            "bbox": line["bbox"],
+            "bbox": list(bbox),
             "source": "ocr",
-        }
-        for line in lines.values()
-    ]
+        })
+    return results
 
 
 def _is_image_dominant(
@@ -386,6 +390,7 @@ def extract_pdf_text(file_path: str) -> list[dict]:
             image.size,
             flipped,
             scale,
+            page=page,
         )
 
     try:

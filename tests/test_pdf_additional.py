@@ -49,7 +49,7 @@ def test_rotated_ocr_bboxes_are_within_page(tmp_path, angle):
     ocr_blocks = [b for b in pages[0]['blocks'] if b['source'] == 'ocr']
     assert ocr_blocks, (angle, pages)
     with pymupdf.open(str(pdf_path)) as reopened:
-        rect = reopened[0].rect
+        rect = reopened[0].cropbox
     for block in ocr_blocks:
         box = pymupdf.Rect(block['bbox'])
         assert not box.is_empty, (angle, box)
