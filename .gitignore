@@ -232,3 +232,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local document parsing / OCR test files
+/samples/*.pdf
+/samples/*.docx
+/samples/*.png
+/samples/*.jpg
+/samples/*.jpeg
+/samples/*.txt
+/samples/*.hwp
