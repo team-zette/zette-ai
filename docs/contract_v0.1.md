@@ -9,7 +9,7 @@
 
 | 산출물 | 역할 |
 |---|---|
-| [`ai_module_contract.md`](ai_module_contract.md) | AI·백엔드 책임 경계, 동기·비동기 실행과 태스크 4 미결 항목 |
+| [`ai_module_contract.md`](ai_module_contract.md) | AI·백엔드 책임 경계, 동기·비동기 실행과 AI·백엔드 연동 협의의 미결 항목 |
 | [`success_result_contract.md`](success_result_contract.md) | 성공 결과, 근거, 검토 신호와 실행 메타데이터 |
 | [`failure_result_contract.md`](failure_result_contract.md) | 실패 오류군, 재시도·재업로드 신호와 부분 실행 메타데이터 |
 | [`analysis_success.schema.json`](schemas/analysis_success.schema.json) | 성공 결과 JSON Schema |
@@ -99,7 +99,7 @@
 - 비공개 실제 정답 12건, 309개 항목
 - 실제 정답 기반 동기·비동기 성공 봉투 24건
 
-## 7. 태스크 4 전달 미결 항목
+## 7. AI·백엔드 연동 협의 미결 항목
 
 구체적인 목록은 [`ai_module_contract.md` 8장](ai_module_contract.md#8-태스크-4-협의-미결-항목)을
 기준으로 한다. 핵심 협의 대상은 다음과 같다.

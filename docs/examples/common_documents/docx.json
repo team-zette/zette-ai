@@ -1,0 +1,460 @@
+{
+  "case_id": "docx",
+  "description": "합성 DOCX: 페이지를 만들지 않고 제목·문단, 병합 셀과 빈 셀, 셀 내부 문단을 보존.",
+  "input": {
+    "fixture_kind": "synthetic_parser_adapter_output",
+    "file_type": "docx",
+    "order_status": "reported",
+    "surfaces": [],
+    "nodes": [
+      {
+        "ref": "d-title",
+        "parent_ref": null,
+        "type": "title",
+        "text": "가상 참여 안내",
+        "heading_level": 1,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 8,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "d-body",
+        "parent_ref": null,
+        "type": "text",
+        "text": "신청서  1부를 제출한다.\n접수 방법을 확인한다.",
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 27,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": 1,
+            "table_index": null,
+            "cell": null,
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "d-table",
+        "parent_ref": null,
+        "type": "table",
+        "text": null,
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": null,
+            "end": null,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": null,
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "d-merged",
+        "parent_ref": "d-table",
+        "type": "cell",
+        "text": "준비 목록",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 2
+        },
+        "positions": [
+          {
+            "start": 0,
+            "end": 5,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": "A1:B1",
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "d-nested",
+        "parent_ref": "d-table",
+        "type": "cell",
+        "text": null,
+        "heading_level": null,
+        "grid": {
+          "row": 1,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "positions": [
+          {
+            "start": null,
+            "end": null,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": "A2",
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "d-in-cell",
+        "parent_ref": "d-nested",
+        "type": "text",
+        "text": "신청서",
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 3,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": "A2",
+            "region": null,
+            "note": "셀 위치는 있으나 셀 내부의 문서 범위 문단 번호는 제공되지 않았다."
+          }
+        ]
+      },
+      {
+        "ref": "d-empty",
+        "parent_ref": "d-table",
+        "type": "cell",
+        "text": "",
+        "heading_level": null,
+        "grid": {
+          "row": 1,
+          "column": 1,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "positions": [
+          {
+            "start": 0,
+            "end": 0,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": "B2",
+            "region": null,
+            "note": null
+          }
+        ]
+      }
+    ]
+  },
+  "output": {
+    "document_structure_version": "0.1.0",
+    "file_type": "docx",
+    "order_status": "reported",
+    "surfaces": [],
+    "elements": [
+      {
+        "element_id": "e1",
+        "source_ref": "d-title",
+        "parent_id": null,
+        "kind": "heading",
+        "text": "가상 참여 안내",
+        "heading_level": 1,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 8
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": 0,
+              "table_index": null,
+              "cell": null,
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e2",
+        "source_ref": "d-body",
+        "parent_id": null,
+        "kind": "paragraph",
+        "text": "신청서  1부를 제출한다.\n접수 방법을 확인한다.",
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 27
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": 1,
+              "table_index": null,
+              "cell": null,
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e3",
+        "source_ref": "d-table",
+        "parent_id": null,
+        "kind": "table",
+        "text": null,
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": null,
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": null,
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e4",
+        "source_ref": "d-merged",
+        "parent_id": "e3",
+        "kind": "cell",
+        "text": "준비 목록",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 2
+        },
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 5
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": "A1:B1",
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e5",
+        "source_ref": "d-nested",
+        "parent_id": "e3",
+        "kind": "cell",
+        "text": null,
+        "heading_level": null,
+        "grid": {
+          "row": 1,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "source_spans": [
+          {
+            "text_range": null,
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": "A2",
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e6",
+        "source_ref": "d-in-cell",
+        "parent_id": "e5",
+        "kind": "paragraph",
+        "text": "신청서",
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 3
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": "A2",
+              "region": null,
+              "note": "셀 위치는 있으나 셀 내부의 문서 범위 문단 번호는 제공되지 않았다."
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e7",
+        "source_ref": "d-empty",
+        "parent_id": "e3",
+        "kind": "cell",
+        "text": "",
+        "heading_level": null,
+        "grid": {
+          "row": 1,
+          "column": 1,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 0
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": "B2",
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "contract_projections": [
+    {
+      "element_id": "e2",
+      "span_index": 0,
+      "evidence_quote": "신청서  1부를 제출한다.\n접수 방법을 확인한다.",
+      "source_location": {
+        "page": null,
+        "section": null,
+        "paragraph_index": 1,
+        "table_index": null,
+        "cell": null,
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "문단·표 번호는 추출기 기준 0부터 시작하며, 번호 범위는 문서 안이다.",
+        "locator_type": "docx_paragraph"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    },
+    {
+      "element_id": "e4",
+      "span_index": 0,
+      "evidence_quote": "준비 목록",
+      "source_location": {
+        "page": null,
+        "section": null,
+        "paragraph_index": null,
+        "table_index": 0,
+        "cell": "A1:B1",
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "문단·표 번호는 추출기 기준 0부터 시작하며, 번호 범위는 문서 안이다.",
+        "locator_type": "docx_table_cell"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    },
+    {
+      "element_id": "e6",
+      "span_index": 0,
+      "evidence_quote": "신청서",
+      "source_location": {
+        "page": null,
+        "section": null,
+        "paragraph_index": null,
+        "table_index": 0,
+        "cell": "A2",
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "셀 위치는 있으나 셀 내부의 문서 범위 문단 번호는 제공되지 않았다. 문단·표 번호는 추출기 기준 0부터 시작하며, 번호 범위는 문서 안이다.",
+        "locator_type": "docx_table_cell"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    }
+  ]
+}
