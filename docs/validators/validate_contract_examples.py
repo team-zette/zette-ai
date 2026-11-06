@@ -19,6 +19,9 @@ from execution_metadata_helpers import validate_stage_duration_bounds
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = PROJECT_ROOT / "docs" / "schemas" / "analysis_success.schema.json"
 EXAMPLE_PATH = PROJECT_ROOT / "docs" / "examples" / "analysis_success.json"
+PROMPT_EXAMPLES_PATH = (
+    PROJECT_ROOT / "evaluation" / "examples" / "extraction_prompt_examples.json"
+)
 ANSWER_SCHEMA_PATH = (
     PROJECT_ROOT / "evaluation" / "schemas" / "answer_key.schema.json"
 )
@@ -281,6 +284,43 @@ def run_negative_tests(
     assert_invalid(invalid, "단계 시간이 전체 실행시간보다 큼")
 
 
+def validate_prompt_envelopes(
+    example: dict[str, Any],
+    schema: dict[str, Any],
+    answer_schema: dict[str, Any],
+) -> int:
+    """수작업 예상 응답을 합성 성공 봉투에 넣어 계약 연결을 검증한다."""
+    fixture = load_json(PROMPT_EXAMPLES_PATH)
+    count = 0
+    for case in fixture["examples"]:
+        for asynchronous in (False, True):
+            envelope = copy.deepcopy(example)
+            envelope["result_schema_version"] = fixture["result_schema_version"]
+            envelope["analysis_result"] = copy.deepcopy(case["expected_response"])
+            envelope["request_context"]["ai_execution_id"] = (
+                f"synthetic-{case['example_id']}" if asynchronous else None
+            )
+            # 원본 파일이나 실제 호출은 없다. 기존 합성 메타데이터를 재사용하되
+            # 입력 예시가 가정하는 DOCX 유형으로 맞추고 메모리에서만 검증한다.
+            envelope["file"].update({
+                "original_filename": f"synthetic-{case['example_id']}.docx",
+                "declared_media_type": (
+                    "application/vnd.openxmlformats-officedocument."
+                    "wordprocessingml.document"
+                ),
+                "detected_media_type": (
+                    "application/vnd.openxmlformats-officedocument."
+                    "wordprocessingml.document"
+                ),
+                "detected_file_type": "docx",
+            })
+            errors = validate_success_example(envelope, schema, answer_schema)
+            if errors:
+                raise AssertionError(f"{case['example_id']}: {'; '.join(errors)}")
+            count += 1
+    return count
+
+
 def main() -> int:
     """계약 예시 검증 결과를 출력한다."""
     schema = load_json(SCHEMA_PATH)
@@ -295,9 +335,11 @@ def main() -> int:
         return 1
 
     run_negative_tests(example, schema, answer_schema)
+    prompt_count = validate_prompt_envelopes(example, schema, answer_schema)
     print("계약 예시 검증 통과: 1개")
     print("계약 음성 테스트 통과: 10개")
     print("독립 실행시간 계측 호환성 테스트 통과: 2개")
+    print(f"프롬프트 예상 응답의 동기·비동기 합성 성공 봉투 통과: {prompt_count}개")
     return 0
 
 

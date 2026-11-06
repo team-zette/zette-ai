@@ -14,6 +14,7 @@ from validation_helpers import lint_answer
 EVALUATION_DIR = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = EVALUATION_DIR / "schemas" / "answer_key.schema.json"
 SYNTHETIC_NOTICE_PATH = EVALUATION_DIR / "examples" / "synthetic_notice.txt"
+PROMPT_EXAMPLES_PATH = EVALUATION_DIR / "examples" / "extraction_prompt_examples.json"
 SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 EXAMPLES = [
     EVALUATION_DIR / "examples" / "synthetic_example.json",
@@ -55,6 +56,81 @@ def validate_synthetic_evidence(data: dict) -> None:
                     )
 
 
+def validate_prompt_examples() -> None:
+    """수작업 프롬프트 예상 응답의 구조와 입력 근거·날짜 대응을 확인한다."""
+    fixture = json.loads(PROMPT_EXAMPLES_PATH.read_text(encoding="utf-8"))
+    response_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["fields"],
+        "properties": {"fields": SCHEMA["properties"]["fields"]},
+        "$defs": SCHEMA["$defs"],
+    }
+    validator = Draft202012Validator(response_schema, format_checker=FormatChecker())
+    date_validator = Draft202012Validator(
+        {"$ref": "#/$defs/date_normalized", "$defs": SCHEMA["$defs"]},
+        format_checker=FormatChecker(),
+    )
+    assert fixture["result_schema_version"] == SCHEMA["properties"]["schema_version"]["const"]
+    assert len(fixture["examples"]) >= 3
+    for case in fixture["examples"]:
+        assert case["synthetic"] is True
+        assert case["output_kind"] == "human_authored_expected_response"
+        assert case["input"]["document_complete"] is True
+        paragraphs = case["input"]["paragraphs"]
+
+        def check_evidence(quote: str, location: dict) -> None:
+            index = location["paragraph_index"]
+            assert isinstance(index, int) and 0 <= index < len(paragraphs)
+            assert quote in paragraphs[index]["text"], case["example_id"]
+            assert location == paragraphs[index]["source_location"], case["example_id"]
+
+        candidates = case["input"]["date_candidates"]
+        for candidate in candidates:
+            check_evidence(candidate["source_text"], candidate["source_location"])
+            date_validator.validate(candidate["normalized_value"])
+        response = case["expected_response"]
+        validator.validate(response)
+        assert not lint_answer(response), (case["example_id"], lint_answer(response))
+        for field, items in response["fields"].items():
+            for item in items:
+                if item["evidence_quote"] is not None:
+                    check_evidence(item["evidence_quote"], item["source_location"])
+                value = item["normalized_value"]
+                if field == "required_actions" and value is not None:
+                    value = value["due_date"]
+                elif field not in ("periods", "final_deadlines"):
+                    continue
+                if value is None:
+                    continue
+                if value["date_type"] == "conflict":
+                    candidate_values = {
+                        c["normalized_value"][key]
+                        for c in candidates for key in ("start_iso", "end_iso")
+                        if c["normalized_value"][key] is not None
+                    }
+                    assert set(value["conflict_values"]) <= candidate_values
+                else:
+                    # notes는 문맥 설명이며 날짜값과 분리한다. 날짜만 있는
+                    # 후보를 마감으로 판단하면 time_unspecified로 바꿀 수 있다.
+                    preserved_keys = (
+                        "start_iso", "end_iso", "timezone", "precision",
+                        "conflict_values", "relative_to_event", "offset_value",
+                        "offset_unit", "boundary",
+                    )
+                    assert any(
+                        all(value.get(key) == c["normalized_value"].get(key)
+                            for key in preserved_keys)
+                        and (
+                            value["date_type"] == c["normalized_value"]["date_type"]
+                            or (c["normalized_value"]["date_type"] == "exact_date"
+                                and value["date_type"] == "time_unspecified")
+                        )
+                        for c in candidates
+                    ), (case["example_id"], item["item_id"], "날짜 후보 불일치")
+        print(f"PASS: prompt expected response {case['example_id']}")
+
+
 def main() -> None:
     """정상 예시와 독립적인 음성 테스트를 실행한다."""
     Draft202012Validator.check_schema(SCHEMA)
@@ -71,6 +147,7 @@ def main() -> None:
 
     validate_synthetic_evidence(loaded[0])
     print("PASS: synthetic evidence quotes")
+    validate_prompt_examples()
 
     base = loaded[0]
     invalid = copy.deepcopy(base)

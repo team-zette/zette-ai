@@ -89,6 +89,11 @@ python evaluation/validators/validate_dataset.py
 확정된 계약 인덱스와 검증 결과는
 [`docs/contract_v0.1.md`](docs/contract_v0.1.md)에 정리되어 있습니다.
 
+Gemini 문맥 판단용 핵심 지침과 입력·출력 책임 경계는
+[`docs/extraction_prompt.md`](docs/extraction_prompt.md)의 프롬프트 v1에
+정리되어 있습니다. 합성 예상 응답 3건의 오프라인 정합성 점검 결과와 실제 호출
+검증 항목도 포함합니다. 실제 Gemini 호출·추출 성능 검증은 후속 작업입니다.
+
 ### 7. 주요 파일
 
 - `main.py`: 테스트 실행 코드
