@@ -1,6 +1,6 @@
 # 입출력 계약 v0.1
 
-- 상태: AI↔백엔드 최소 연동 협의 전달 가능
+- 상태: 결과 계약 확정; 최초 연동 합의는 별도 기준 문서 참조
 - 계약 버전: `0.1.1`
 - 결과 스키마 버전: `1.0.0`
 - 확정일: 2026-10-31
@@ -9,7 +9,8 @@
 
 | 산출물 | 역할 |
 |---|---|
-| [`ai_module_contract.md`](ai_module_contract.md) | AI·백엔드 책임 경계, 동기·비동기 실행과 태스크 4 미결 항목 |
+| [`ai_backend_integration_contract.md`](ai_backend_integration_contract.md) | 최초 AI↔백엔드 연동의 합의·백엔드 결정·확인 필요·미결 사항 |
+| [`ai_module_contract.md`](ai_module_contract.md) | AI·백엔드 책임 경계와 논리적 입출력 |
 | [`success_result_contract.md`](success_result_contract.md) | 성공 결과, 근거, 검토 신호와 실행 메타데이터 |
 | [`failure_result_contract.md`](failure_result_contract.md) | 실패 오류군, 재시도·재업로드 신호와 부분 실행 메타데이터 |
 | [`analysis_success.schema.json`](schemas/analysis_success.schema.json) | 성공 결과 JSON Schema |
@@ -59,6 +60,9 @@
 ## 4. 동기·비동기 일관성
 
 성공·실패의 업무 본문은 두 연동 방식에서 동일하다.
+최초 연동은 백엔드의 비동기 작업 관리와 AI 동기 호출을 결합하며,
+AI 자체 비동기 API는 초기 범위에 포함되지 않는다. 이 절의 비동기 검증은
+스키마의 표현 가능성 검증이다.
 
 - 동기 호출: `request_context.ai_execution_id=null`
 - 비동기 호출: 제출 시 발급한 `ai_execution_id` 사용
@@ -99,14 +103,10 @@
 - 비공개 실제 정답 12건, 309개 항목
 - 실제 정답 기반 동기·비동기 성공 봉투 24건
 
-## 7. 태스크 4 전달 미결 항목
+## 7. AI·백엔드 연동 협의 미결 항목
 
-구체적인 목록은 [`ai_module_contract.md` 8장](ai_module_contract.md#8-태스크-4-협의-미결-항목)을
-기준으로 한다. 핵심 협의 대상은 다음과 같다.
-
-- HTTP 경로·메서드, 인증·인가와 실제 파일 전달 방식
-- 상세 HTTP 상태코드, 하위 오류 코드와 사용자 노출 문구
-- 비동기 폴링·콜백·메시지 방식, 중복·순서·유실 처리
-- 분석 작업 3분 제한의 정확한 시작점, 내부 단계 제한과 잔여 예산·재시도 정책
-- 취소와 실패 결과의 관계, 멱등성, 확정 삭제의 실행·전달 책임과 민감정보 로그 정책
-- 지원 결과 스키마 협상과 미지원 버전의 전송 계층 거부 표현
+최신 결정과 미결 항목은 [AI↔백엔드 최소 연동 계약](ai_backend_integration_contract.md)을
+기준으로 한다. 최초 호출의 HTTP 경로·multipart 전달, 3분 측정 범위와
+`deadline_at`, 삭제 책임 및 초기 내부 접근 제한은 결정됐다. 상세 상태코드와
+하위 오류 코드, 메타데이터 세부 규칙, 미지원 버전 거부 방식, 재시도 횟수·간격,
+취소 전달과 삭제 확인 방식 등은 미결이다. AI 비동기 API는 최초 연동 범위가 아니다.

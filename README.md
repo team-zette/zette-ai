@@ -89,7 +89,32 @@ python evaluation/validators/validate_dataset.py
 확정된 계약 인덱스와 검증 결과는
 [`docs/contract_v0.1.md`](docs/contract_v0.1.md)에 정리되어 있습니다.
 
-### 7. 주요 파일
+## 문서 구조·텍스트 정제·분할
+
+파싱/OCR 결과를 원문 구조 → 정제 뷰·원문 매핑 → 청크로 연결하는 내부 설계입니다.
+각 단계의 규칙과 합성 예시는 다음 문서에서 확인할 수 있습니다.
+
+| 책임 | 기술 문서 | 합성 예시 |
+|---|---|---|
+| 원문 구조·페이지·문단·표·셀과 위치 보존 | [공통 문서 구조](docs/common_document_structure.md) | [형식별 입출력](docs/examples/common_documents/) |
+| 텍스트 정제·정제본에서 원문 근거 복원 | [텍스트 정제·원문 매핑](docs/text_cleaning_and_source_mapping.md) | [정제·복원 예시](docs/examples/text_cleaning_examples.json) |
+| 문장·문단·표 경계를 보존하는 청크와 문맥 참조 | [문서 분할 기준](docs/document_chunking_rules.md) | [분할 전후 예시](docs/examples/document_chunking_examples.json) |
+
+실제 전처리 모듈 구현·성능 검증은 후속 작업입니다. 청크 크기와 겹침 범위는
+실제 파서/OCR 출력·모델 입력 예산을 확인한 뒤 결정합니다. 설계와 검증의 공통
+범위·임시 데이터 수명은 [공통 정책](docs/common_document_structure.md#shared-policies)을 따릅니다.
+
+아래 검증기는 책임별 합성 정상·오류 사례를 검사합니다. 구조 검증기의 fixture
+로더를 정제·분할 검증기가 공유하고, 정제 검증기의 원문 복원 함수를 분할 검증기가
+재사용합니다. 검증기를 import하면 파일 읽기나 CLI 실행 없이 이 함수들만 사용할 수 있습니다.
+
+```bash
+python docs/validators/validate_common_document_examples.py
+python docs/validators/validate_text_cleaning_examples.py
+python docs/validators/validate_document_chunking_examples.py
+```
+
+## 주요 파일
 
 - `main.py`: 테스트 실행 코드
 - `samples/sample.txt`: 가상 테스트 문서

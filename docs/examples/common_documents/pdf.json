@@ -1,0 +1,441 @@
+{
+  "case_id": "pdf",
+  "description": "합성 PDF: 텍스트 페이지와 스캔 페이지를 넘는 문단, 원본 좌표계와 표·셀 보존.",
+  "input": {
+    "fixture_kind": "synthetic_parser_adapter_output",
+    "file_type": "pdf",
+    "order_status": "reported",
+    "surfaces": [
+      {
+        "surface_id": "pdf-page-1",
+        "kind": "page",
+        "page": 1,
+        "width": 600,
+        "height": 800,
+        "unit": "point"
+      },
+      {
+        "surface_id": "pdf-page-2-ocr",
+        "kind": "page",
+        "page": 2,
+        "width": 1200,
+        "height": 1600,
+        "unit": "pixel"
+      }
+    ],
+    "nodes": [
+      {
+        "ref": "p-title",
+        "parent_ref": null,
+        "type": "title",
+        "text": "가상 배움 지원 안내",
+        "heading_level": 1,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 11,
+            "extraction_method": "text",
+            "surface_id": "pdf-page-1",
+            "page": 1,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": null,
+            "cell": null,
+            "region": {
+              "x": 40,
+              "y": 50,
+              "width": 300,
+              "height": 24
+            },
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "p-body",
+        "parent_ref": null,
+        "type": "text",
+        "text": "신청자는 신청서를 작성하고\n다음 페이지의 제출 방법을 확인한다.",
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 15,
+            "extraction_method": "text",
+            "surface_id": "pdf-page-1",
+            "page": 1,
+            "section": null,
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "region": null,
+            "note": null
+          },
+          {
+            "start": 15,
+            "end": 35,
+            "extraction_method": "ocr",
+            "surface_id": "pdf-page-2-ocr",
+            "page": 2,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": null,
+            "cell": null,
+            "region": {
+              "x": 80,
+              "y": 100,
+              "width": 900,
+              "height": 60
+            },
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "p-table",
+        "parent_ref": null,
+        "type": "table",
+        "text": null,
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": null,
+            "end": null,
+            "extraction_method": "text",
+            "surface_id": "pdf-page-1",
+            "page": 1,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": null,
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "p-cell-a",
+        "parent_ref": "p-table",
+        "type": "cell",
+        "text": "제출 서류",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "positions": [
+          {
+            "start": 0,
+            "end": 5,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": 1,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": "A1",
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "p-cell-b",
+        "parent_ref": "p-table",
+        "type": "cell",
+        "text": "신청서",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 1,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "positions": [
+          {
+            "start": 0,
+            "end": 3,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": 1,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": "B1",
+            "region": null,
+            "note": null
+          }
+        ]
+      }
+    ]
+  },
+  "output": {
+    "document_structure_version": "0.1.0",
+    "file_type": "pdf",
+    "order_status": "reported",
+    "surfaces": [
+      {
+        "surface_id": "pdf-page-1",
+        "kind": "page",
+        "page": 1,
+        "width": 600,
+        "height": 800,
+        "unit": "point"
+      },
+      {
+        "surface_id": "pdf-page-2-ocr",
+        "kind": "page",
+        "page": 2,
+        "width": 1200,
+        "height": 1600,
+        "unit": "pixel"
+      }
+    ],
+    "elements": [
+      {
+        "element_id": "e1",
+        "source_ref": "p-title",
+        "parent_id": null,
+        "kind": "heading",
+        "text": "가상 배움 지원 안내",
+        "heading_level": 1,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 11
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": "pdf-page-1",
+              "page": 1,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": null,
+              "cell": null,
+              "region": {
+                "x": 40,
+                "y": 50,
+                "width": 300,
+                "height": 24
+              },
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e2",
+        "source_ref": "p-body",
+        "parent_id": null,
+        "kind": "paragraph",
+        "text": "신청자는 신청서를 작성하고\n다음 페이지의 제출 방법을 확인한다.",
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 15
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": "pdf-page-1",
+              "page": 1,
+              "section": null,
+              "paragraph_index": 0,
+              "table_index": null,
+              "cell": null,
+              "region": null,
+              "note": null
+            }
+          },
+          {
+            "text_range": {
+              "start": 15,
+              "end": 35
+            },
+            "extraction_method": "ocr",
+            "position": {
+              "surface_id": "pdf-page-2-ocr",
+              "page": 2,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": null,
+              "cell": null,
+              "region": {
+                "x": 80,
+                "y": 100,
+                "width": 900,
+                "height": 60
+              },
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e3",
+        "source_ref": "p-table",
+        "parent_id": null,
+        "kind": "table",
+        "text": null,
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": null,
+            "extraction_method": "text",
+            "position": {
+              "surface_id": "pdf-page-1",
+              "page": 1,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": null,
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e4",
+        "source_ref": "p-cell-a",
+        "parent_id": "e3",
+        "kind": "cell",
+        "text": "제출 서류",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 5
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": 1,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": "A1",
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e5",
+        "source_ref": "p-cell-b",
+        "parent_id": "e3",
+        "kind": "cell",
+        "text": "신청서",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 1,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 3
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": 1,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": "B1",
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "contract_projections": [
+    {
+      "element_id": "e1",
+      "span_index": 0,
+      "evidence_quote": "가상 배움 지원 안내",
+      "source_location": {
+        "page": 1,
+        "section": null,
+        "paragraph_index": null,
+        "table_index": null,
+        "cell": null,
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "PDF point 영역은 결과 위치 계약에 옮기지 않고 내부 구조에 보존한다.",
+        "locator_type": "pdf_text"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    },
+    {
+      "element_id": "e2",
+      "span_index": 1,
+      "evidence_quote": "다음 페이지의 제출 방법을 확인한다.",
+      "source_location": {
+        "page": 2,
+        "section": null,
+        "paragraph_index": null,
+        "table_index": null,
+        "cell": null,
+        "image_region": {
+          "x": 80,
+          "y": 100,
+          "width": 900,
+          "height": 60,
+          "unit": "pixel"
+        },
+        "locator_text": null,
+        "location_note": null,
+        "locator_type": "image_region"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    },
+    {
+      "element_id": "e5",
+      "span_index": 0,
+      "evidence_quote": "신청서",
+      "source_location": {
+        "page": 1,
+        "section": null,
+        "paragraph_index": null,
+        "table_index": 0,
+        "cell": "B1",
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "문단·표 번호는 추출기 기준 0부터 시작하며, 번호 범위는 페이지 안이다.",
+        "locator_type": "pdf_table"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    }
+  ]
+}
