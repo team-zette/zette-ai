@@ -39,6 +39,16 @@ Zette AI의 문서 정보 추출 결과를 검증하기 위한 평가 데이터�
 대체하거나 실제 문서의 내용을 재현하지 않습니다. 기존
 `edge_case_examples.json`도 스키마 특수 상태를 보여 주는 합성 데이터입니다.
 
+`examples/extraction_prompt_examples.json`은 프롬프트 검토를 위한 합성 입력과
+수작업 예상 응답 3건입니다. 전체 문단·원문 위치·수작업 날짜 후보를 함께 포함하며,
+실제 Gemini 호출이나 규칙 추출기의 결과가 아닙니다. 사용 방법과 사례별 확인 사항은
+[`프롬프트 문서`](../docs/extraction_prompt.md#합성-입력과-예상-응답)를 참고하세요.
+공개 예시 검증 명령은 이 파일의 예상 응답 구조·의미 규칙·인용 위치·날짜 후보
+대응도 검사합니다. 입력용 예시 형식은 운영 공통 문서 구조를 확정하지 않습니다.
+`python docs/validators/validate_contract_examples.py`는 예상 응답을 기존 합성
+메타데이터의 동기·비동기 성공 봉투 6건에 넣어 계약 연결을 검사합니다.
+실제 파일이나 모델 호출을 실행하거나 측정한 결과가 아닙니다.
+
 실제 정답 내용을 하드코딩한 `scripts/build_labels.py`와 실제 Y01 정답 예시는
 로컬에 보존하되 Git 공개 대상에서 제외합니다. 파일별 판단과 조치는
 [`PUBLIC_SAFETY_REVIEW.md`](PUBLIC_SAFETY_REVIEW.md)에 기록합니다.

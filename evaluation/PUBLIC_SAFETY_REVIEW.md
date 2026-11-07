@@ -11,6 +11,8 @@
   `validators/validate_dataset.py`: 원문·정답값을 포함하지 않는 검증 로직
 - `examples/synthetic_example.json`, `examples/synthetic_notice.txt`,
   `examples/edge_case_examples.json`: 실재 기관·개인과 무관한 합성 데이터
+- `examples/extraction_prompt_examples.json`: 가상 기관의 합성 문단·위치와
+  수작업 날짜 후보·예상 응답. 실제 원본·정답·개인정보를 사용하지 않음
 - `documents/document_registry.csv`: 출처 URL, 이용 근거, 해시와 요약 메타데이터
 - `labels/label_manifest.csv`: 문서별 집계만 포함한 공개 통계
 - `scripts/extract_evidence.py`: 비공개 경로를 입력으로 받는 범용 추출 로직
