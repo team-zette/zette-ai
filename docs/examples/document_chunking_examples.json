@@ -1,0 +1,2844 @@
+{
+  "fixture_kind": "synthetic_document_chunking",
+  "chunking_schema_version": "0.1.0",
+  "cleaning_rules_version": "0.1.0",
+  "mapping_version": "0.1.0",
+  "parameters": {
+    "target_input_tokens": null,
+    "overlap_unit": null,
+    "overlap_size": null,
+    "token_counter": null,
+    "gemini_model_id": null
+  },
+  "documents": [
+    {
+      "document_id": "pdf",
+      "fixture_path": "common_documents/pdf.json",
+      "inline_fixture": null
+    },
+    {
+      "document_id": "docx",
+      "fixture_path": "common_documents/docx.json",
+      "inline_fixture": null
+    },
+    {
+      "document_id": "unknown_location",
+      "fixture_path": "common_documents/unknown_location.json",
+      "inline_fixture": null
+    },
+    {
+      "document_id": "merged",
+      "fixture_path": null,
+      "inline_fixture": {
+        "case_id": "synthetic_merged_table",
+        "description": "문서 분할 검증용 합성 DOCX. 의무·예외 문단, 세로 병합 셀과 빈 셀이 있는 표.",
+        "input": {
+          "fixture_kind": "synthetic_parser_adapter_output",
+          "file_type": "docx",
+          "order_status": "reported",
+          "surfaces": [],
+          "nodes": [
+            {
+              "ref": "d-title",
+              "parent_ref": null,
+              "type": "title",
+              "text": "가상 참여 안내",
+              "heading_level": 1,
+              "grid": null,
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 8,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": 0,
+                  "table_index": null,
+                  "cell": null,
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "d-body",
+              "parent_ref": null,
+              "type": "text",
+              "text": "신청자는 신청서를 제출한다. 다만, 면제 대상자는 제출하지 않는다.",
+              "heading_level": null,
+              "grid": null,
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 37,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": 1,
+                  "table_index": null,
+                  "cell": null,
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "d-table",
+              "parent_ref": null,
+              "type": "table",
+              "text": null,
+              "heading_level": null,
+              "grid": null,
+              "positions": [
+                {
+                  "start": null,
+                  "end": null,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": null,
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "d-merged",
+              "parent_ref": "d-table",
+              "type": "cell",
+              "text": "준비 목록",
+              "heading_level": null,
+              "grid": {
+                "row": 0,
+                "column": 0,
+                "row_span": 1,
+                "column_span": 2
+              },
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 5,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": "A1:B1",
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "d-nested",
+              "parent_ref": "d-table",
+              "type": "cell",
+              "text": null,
+              "heading_level": null,
+              "grid": {
+                "row": 1,
+                "column": 0,
+                "row_span": 2,
+                "column_span": 1
+              },
+              "positions": [
+                {
+                  "start": null,
+                  "end": null,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": "A2:A3",
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "d-in-cell",
+              "parent_ref": "d-nested",
+              "type": "text",
+              "text": "신청서",
+              "heading_level": null,
+              "grid": null,
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 3,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": "A2:A3",
+                  "region": null,
+                  "note": "셀 위치는 있으나 셀 내부의 문서 범위 문단 번호는 제공되지 않았다."
+                }
+              ]
+            },
+            {
+              "ref": "d-empty",
+              "parent_ref": "d-table",
+              "type": "cell",
+              "text": "",
+              "heading_level": null,
+              "grid": {
+                "row": 1,
+                "column": 1,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 0,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": "B2",
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "m-b3",
+              "parent_ref": "d-table",
+              "type": "cell",
+              "text": "서명 확인",
+              "heading_level": null,
+              "grid": {
+                "row": 2,
+                "column": 1,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 5,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": "B3",
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "m-a4",
+              "parent_ref": "d-table",
+              "type": "cell",
+              "text": "동의서",
+              "heading_level": null,
+              "grid": {
+                "row": 3,
+                "column": 0,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 3,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": "A4",
+                  "region": null,
+                  "note": null
+                }
+              ]
+            },
+            {
+              "ref": "m-b4",
+              "parent_ref": "d-table",
+              "type": "cell",
+              "text": "온라인 제출",
+              "heading_level": null,
+              "grid": {
+                "row": 3,
+                "column": 1,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 6,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": 0,
+                  "cell": "B4",
+                  "region": null,
+                  "note": null
+                }
+              ]
+            }
+          ]
+        },
+        "output": {
+          "document_structure_version": "0.1.0",
+          "file_type": "docx",
+          "order_status": "reported",
+          "surfaces": [],
+          "elements": [
+            {
+              "element_id": "e1",
+              "source_ref": "d-title",
+              "parent_id": null,
+              "kind": "heading",
+              "text": "가상 참여 안내",
+              "heading_level": 1,
+              "grid": null,
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 8
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": 0,
+                    "table_index": null,
+                    "cell": null,
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e2",
+              "source_ref": "d-body",
+              "parent_id": null,
+              "kind": "paragraph",
+              "text": "신청자는 신청서를 제출한다. 다만, 면제 대상자는 제출하지 않는다.",
+              "heading_level": null,
+              "grid": null,
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 37
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": 1,
+                    "table_index": null,
+                    "cell": null,
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e3",
+              "source_ref": "d-table",
+              "parent_id": null,
+              "kind": "table",
+              "text": null,
+              "heading_level": null,
+              "grid": null,
+              "source_spans": [
+                {
+                  "text_range": null,
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": null,
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e4",
+              "source_ref": "d-merged",
+              "parent_id": "e3",
+              "kind": "cell",
+              "text": "준비 목록",
+              "heading_level": null,
+              "grid": {
+                "row": 0,
+                "column": 0,
+                "row_span": 1,
+                "column_span": 2
+              },
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 5
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": "A1:B1",
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e5",
+              "source_ref": "d-nested",
+              "parent_id": "e3",
+              "kind": "cell",
+              "text": null,
+              "heading_level": null,
+              "grid": {
+                "row": 1,
+                "column": 0,
+                "row_span": 2,
+                "column_span": 1
+              },
+              "source_spans": [
+                {
+                  "text_range": null,
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": "A2:A3",
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e6",
+              "source_ref": "d-in-cell",
+              "parent_id": "e5",
+              "kind": "paragraph",
+              "text": "신청서",
+              "heading_level": null,
+              "grid": null,
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 3
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": "A2:A3",
+                    "region": null,
+                    "note": "셀 위치는 있으나 셀 내부의 문서 범위 문단 번호는 제공되지 않았다."
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e7",
+              "source_ref": "d-empty",
+              "parent_id": "e3",
+              "kind": "cell",
+              "text": "",
+              "heading_level": null,
+              "grid": {
+                "row": 1,
+                "column": 1,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 0
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": "B2",
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e8",
+              "source_ref": "m-b3",
+              "parent_id": "e3",
+              "kind": "cell",
+              "text": "서명 확인",
+              "heading_level": null,
+              "grid": {
+                "row": 2,
+                "column": 1,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 5
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": "B3",
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e9",
+              "source_ref": "m-a4",
+              "parent_id": "e3",
+              "kind": "cell",
+              "text": "동의서",
+              "heading_level": null,
+              "grid": {
+                "row": 3,
+                "column": 0,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 3
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": "A4",
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            },
+            {
+              "element_id": "e10",
+              "source_ref": "m-b4",
+              "parent_id": "e3",
+              "kind": "cell",
+              "text": "온라인 제출",
+              "heading_level": null,
+              "grid": {
+                "row": 3,
+                "column": 1,
+                "row_span": 1,
+                "column_span": 1
+              },
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 6
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": 0,
+                    "cell": "B4",
+                    "region": null,
+                    "note": null
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "contract_projections": []
+      }
+    },
+    {
+      "document_id": "unicode",
+      "fixture_path": null,
+      "inline_fixture": {
+        "case_id": "unicode_atomic_source",
+        "description": "NFC 원자 단위 경계용 합성 원문.",
+        "input": {
+          "fixture_kind": "synthetic_parser_adapter_output",
+          "file_type": "docx",
+          "order_status": "reported",
+          "surfaces": [],
+          "nodes": [
+            {
+              "ref": "u-text",
+              "parent_ref": null,
+              "type": "text",
+              "text": "̈́\n",
+              "heading_level": null,
+              "grid": null,
+              "positions": [
+                {
+                  "start": 0,
+                  "end": 2,
+                  "extraction_method": "text",
+                  "surface_id": null,
+                  "page": null,
+                  "section": null,
+                  "paragraph_index": null,
+                  "table_index": null,
+                  "cell": null,
+                  "region": null,
+                  "note": "단일 합성 문단이며 상세 위치는 확보하지 못했다."
+                }
+              ]
+            }
+          ]
+        },
+        "output": {
+          "document_structure_version": "0.1.0",
+          "file_type": "docx",
+          "order_status": "reported",
+          "surfaces": [],
+          "elements": [
+            {
+              "element_id": "e1",
+              "source_ref": "u-text",
+              "parent_id": null,
+              "kind": "paragraph",
+              "text": "̈́\n",
+              "heading_level": null,
+              "grid": null,
+              "source_spans": [
+                {
+                  "text_range": {
+                    "start": 0,
+                    "end": 2
+                  },
+                  "extraction_method": "text",
+                  "position": {
+                    "surface_id": null,
+                    "page": null,
+                    "section": null,
+                    "paragraph_index": null,
+                    "table_index": null,
+                    "cell": null,
+                    "region": null,
+                    "note": "단일 합성 문단이며 상세 위치는 확보하지 못했다."
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "contract_projections": []
+      }
+    }
+  ],
+  "views": [
+    {
+      "view_id": "pdf:e1",
+      "case_id": "pdf:e1",
+      "rule_ids": [],
+      "source": {
+        "document_id": "pdf",
+        "element_id": "e1"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "가상 배움 지원 안내",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 11
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 11
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "pdf:e2",
+      "case_id": "pdf:e2",
+      "rule_ids": [],
+      "source": {
+        "document_id": "pdf",
+        "element_id": "e2"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "신청자는 신청서를 작성하고\n다음 페이지의 제출 방법을 확인한다.",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 35
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 35
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "pdf:e4",
+      "case_id": "pdf:e4",
+      "rule_ids": [],
+      "source": {
+        "document_id": "pdf",
+        "element_id": "e4"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "제출 서류",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 5
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 5
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "pdf:e5",
+      "case_id": "pdf:e5",
+      "rule_ids": [],
+      "source": {
+        "document_id": "pdf",
+        "element_id": "e5"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "신청서",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 3
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 3
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "docx:e1",
+      "case_id": "docx:e1",
+      "rule_ids": [],
+      "source": {
+        "document_id": "docx",
+        "element_id": "e1"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "가상 참여 안내",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 8
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 8
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "docx:e2",
+      "case_id": "docx:e2",
+      "rule_ids": [
+        "horizontal_space"
+      ],
+      "source": {
+        "document_id": "docx",
+        "element_id": "e2"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "신청서 1부를 제출한다.\n접수 방법을 확인한다.",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 3
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 3
+            }
+          },
+          {
+            "operation": "replace",
+            "rules": [
+              "horizontal_space"
+            ],
+            "source_range": {
+              "start": 3,
+              "end": 5
+            },
+            "cleaned_range": {
+              "start": 3,
+              "end": 4
+            }
+          },
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 5,
+              "end": 27
+            },
+            "cleaned_range": {
+              "start": 4,
+              "end": 26
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "docx:e4",
+      "case_id": "docx:e4",
+      "rule_ids": [],
+      "source": {
+        "document_id": "docx",
+        "element_id": "e4"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "준비 목록",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 5
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 5
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "docx:e6",
+      "case_id": "docx:e6",
+      "rule_ids": [],
+      "source": {
+        "document_id": "docx",
+        "element_id": "e6"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "신청서",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 3
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 3
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "docx:e7",
+      "case_id": "docx:e7",
+      "rule_ids": [],
+      "source": {
+        "document_id": "docx",
+        "element_id": "e7"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "unknown_location:e1",
+      "case_id": "unknown_location:e1",
+      "rule_ids": [],
+      "source": {
+        "document_id": "unknown_location",
+        "element_id": "e1"
+      },
+      "context": {
+        "whitespace_mode": "preserve"
+      },
+      "output": {
+        "cleaned_text": "신청자는  안내문을 읽고\n필요한 서류를 준비한다. 📝",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 29
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 29
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e1",
+      "case_id": "merged:e1",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e1"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "가상 참여 안내",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 8
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 8
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e2",
+      "case_id": "merged:e2",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e2"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "신청자는 신청서를 제출한다. 다만, 면제 대상자는 제출하지 않는다.",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 37
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 37
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e4",
+      "case_id": "merged:e4",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e4"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "준비 목록",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 5
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 5
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e6",
+      "case_id": "merged:e6",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e6"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "신청서",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 3
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 3
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e7",
+      "case_id": "merged:e7",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e7"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e8",
+      "case_id": "merged:e8",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e8"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "서명 확인",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 5
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 5
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e9",
+      "case_id": "merged:e9",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e9"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "동의서",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 3
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 3
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "merged:e10",
+      "case_id": "merged:e10",
+      "rule_ids": [],
+      "source": {
+        "document_id": "merged",
+        "element_id": "e10"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "온라인 제출",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 0,
+              "end": 6
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 6
+            }
+          }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "view_id": "unicode:e1",
+      "case_id": "unicode:e1",
+      "rule_ids": [
+        "nfc"
+      ],
+      "source": {
+        "document_id": "unicode",
+        "element_id": "e1"
+      },
+      "context": {
+        "whitespace_mode": "prose"
+      },
+      "output": {
+        "cleaned_text": "̈́\n",
+        "mapping_status": "complete",
+        "mapping_note": null,
+        "segments": [
+          {
+            "operation": "replace",
+            "rules": [
+              "nfc"
+            ],
+            "source_range": {
+              "start": 0,
+              "end": 1
+            },
+            "cleaned_range": {
+              "start": 0,
+              "end": 2
+            }
+          },
+          {
+            "operation": "copy",
+            "rules": [],
+            "source_range": {
+              "start": 1,
+              "end": 2
+            },
+            "cleaned_range": {
+              "start": 2,
+              "end": 3
+            }
+          }
+        ],
+        "issues": []
+      }
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "pdf_page_spanning",
+      "input": {
+        "document_id": "pdf",
+        "view_ids": [
+          "pdf:e1",
+          "pdf:e2",
+          "pdf:e4",
+          "pdf:e5"
+        ],
+        "boundaries": [
+          {
+            "view_id": "pdf:e1",
+            "offsets": [
+              0,
+              11
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "pdf:e2",
+            "offsets": [
+              0,
+              35
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "pdf:e4",
+            "offsets": [
+              0,
+              5
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "pdf:e5",
+            "offsets": [
+              0,
+              3
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          }
+        ],
+        "context_allowlist": [
+          "pdf:e1"
+        ],
+        "table_headers": [],
+        "scenario": "boundary_demonstration"
+      },
+      "output": {
+        "retained_element_ids": [
+          "e1",
+          "e2",
+          "e3",
+          "e4",
+          "e5"
+        ],
+        "chunks": [
+          {
+            "chunk_id": "p1",
+            "text": "가상 배움 지원 안내\n신청자는 신청서를 작성하고\n다음 페이지의 제출 방법을 확인한다.",
+            "parts": [
+              {
+                "role": "body",
+                "view_id": "pdf:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 11
+                },
+                "text": "가상 배움 지원 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 11
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n",
+                "chunk_range": {
+                  "start": 11,
+                  "end": 12
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "pdf:e2",
+                "view_range": {
+                  "start": 0,
+                  "end": 35
+                },
+                "text": "신청자는 신청서를 작성하고\n다음 페이지의 제출 방법을 확인한다.",
+                "chunk_range": {
+                  "start": 12,
+                  "end": 47
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e2"
+            ],
+            "table_slice": null,
+            "budget_status": "not_measured"
+          },
+          {
+            "chunk_id": "p2",
+            "text": "가상 배움 지원 안내\n[표]\n제출 서류 | 신청서",
+            "parts": [
+              {
+                "role": "context",
+                "view_id": "pdf:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 11
+                },
+                "text": "가상 배움 지원 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 11
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n[표]\n",
+                "chunk_range": {
+                  "start": 11,
+                  "end": 16
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "pdf:e4",
+                "view_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "text": "제출 서류",
+                "chunk_range": {
+                  "start": 16,
+                  "end": 21
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": " | ",
+                "chunk_range": {
+                  "start": 21,
+                  "end": 24
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "pdf:e5",
+                "view_range": {
+                  "start": 0,
+                  "end": 3
+                },
+                "text": "신청서",
+                "chunk_range": {
+                  "start": 24,
+                  "end": 27
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e3",
+              "e4",
+              "e5"
+            ],
+            "table_slice": {
+              "table_id": "e3",
+              "row_range": {
+                "start": 0,
+                "end": 1
+              },
+              "header_context_view_ids": []
+            },
+            "budget_status": "not_measured"
+          }
+        ],
+        "deferred": []
+      },
+      "probes": [
+        {
+          "chunk_id": "p1",
+          "chunk_range": {
+            "start": 12,
+            "end": 47
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 35
+            },
+            "evidence_quote": "신청자는 신청서를 작성하고\n다음 페이지의 제출 방법을 확인한다.",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 15
+                }
+              },
+              {
+                "span_index": 1,
+                "text_range": {
+                  "start": 15,
+                  "end": 35
+                }
+              }
+            ],
+            "location_status": "multiple",
+            "source": {
+              "document_id": "pdf",
+              "element_id": "e2"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "p1",
+          "chunk_range": {
+            "start": 11,
+            "end": 12
+          },
+          "expected": {
+            "status": "synthetic_content",
+            "mapping_precision": "unavailable",
+            "raw_range": null,
+            "evidence_quote": null,
+            "source_fragments": [],
+            "location_status": "unavailable",
+            "source": null,
+            "role": null
+          }
+        },
+        {
+          "chunk_id": "p2",
+          "chunk_range": {
+            "start": 0,
+            "end": 11
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 11
+            },
+            "evidence_quote": "가상 배움 지원 안내",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 11
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "pdf",
+              "element_id": "e1"
+            },
+            "role": "context"
+          }
+        },
+        {
+          "chunk_id": "p2",
+          "chunk_range": {
+            "start": 24,
+            "end": 27
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 3
+            },
+            "evidence_quote": "신청서",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 3
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "pdf",
+              "element_id": "e5"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "p2",
+          "chunk_range": {
+            "start": 11,
+            "end": 16
+          },
+          "expected": {
+            "status": "synthetic_content",
+            "mapping_precision": "unavailable",
+            "raw_range": null,
+            "evidence_quote": null,
+            "source_fragments": [],
+            "location_status": "unavailable",
+            "source": null,
+            "role": null
+          }
+        }
+      ]
+    },
+    {
+      "case_id": "docx_sentences",
+      "input": {
+        "document_id": "docx",
+        "view_ids": [
+          "docx:e1",
+          "docx:e2",
+          "docx:e4",
+          "docx:e6",
+          "docx:e7"
+        ],
+        "boundaries": [
+          {
+            "view_id": "docx:e1",
+            "offsets": [
+              0,
+              8
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "docx:e2",
+            "offsets": [
+              0,
+              14,
+              26
+            ],
+            "protected_ranges": [],
+            "basis": "fixture_sentence_annotations"
+          },
+          {
+            "view_id": "docx:e4",
+            "offsets": [
+              0,
+              5
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "docx:e6",
+            "offsets": [
+              0,
+              3
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "docx:e7",
+            "offsets": [
+              0
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          }
+        ],
+        "context_allowlist": [
+          "docx:e1",
+          "docx:e4"
+        ],
+        "table_headers": [
+          {
+            "table_id": "e3",
+            "row_range": {
+              "start": 0,
+              "end": 1
+            },
+            "view_ids": [
+              "docx:e4"
+            ]
+          }
+        ],
+        "scenario": "boundary_demonstration"
+      },
+      "output": {
+        "retained_element_ids": [
+          "e1",
+          "e2",
+          "e3",
+          "e4",
+          "e5",
+          "e6",
+          "e7"
+        ],
+        "chunks": [
+          {
+            "chunk_id": "d1",
+            "text": "가상 참여 안내\n신청서 1부를 제출한다.\n",
+            "parts": [
+              {
+                "role": "body",
+                "view_id": "docx:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 8
+                },
+                "text": "가상 참여 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 8
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n",
+                "chunk_range": {
+                  "start": 8,
+                  "end": 9
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "docx:e2",
+                "view_range": {
+                  "start": 0,
+                  "end": 14
+                },
+                "text": "신청서 1부를 제출한다.\n",
+                "chunk_range": {
+                  "start": 9,
+                  "end": 23
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e2"
+            ],
+            "table_slice": null,
+            "budget_status": "not_measured"
+          },
+          {
+            "chunk_id": "d2",
+            "text": "가상 참여 안내\n접수 방법을 확인한다.",
+            "parts": [
+              {
+                "role": "context",
+                "view_id": "docx:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 8
+                },
+                "text": "가상 참여 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 8
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n",
+                "chunk_range": {
+                  "start": 8,
+                  "end": 9
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "docx:e2",
+                "view_range": {
+                  "start": 14,
+                  "end": 26
+                },
+                "text": "접수 방법을 확인한다.",
+                "chunk_range": {
+                  "start": 9,
+                  "end": 21
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e2"
+            ],
+            "table_slice": null,
+            "budget_status": "not_measured"
+          },
+          {
+            "chunk_id": "d3",
+            "text": "가상 참여 안내\n[표]\n준비 목록\n신청서 | \n",
+            "parts": [
+              {
+                "role": "context",
+                "view_id": "docx:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 8
+                },
+                "text": "가상 참여 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 8
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n[표]\n",
+                "chunk_range": {
+                  "start": 8,
+                  "end": 13
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "docx:e4",
+                "view_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "text": "준비 목록",
+                "chunk_range": {
+                  "start": 13,
+                  "end": 18
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n",
+                "chunk_range": {
+                  "start": 18,
+                  "end": 19
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "docx:e6",
+                "view_range": {
+                  "start": 0,
+                  "end": 3
+                },
+                "text": "신청서",
+                "chunk_range": {
+                  "start": 19,
+                  "end": 22
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": " | \n",
+                "chunk_range": {
+                  "start": 22,
+                  "end": 26
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e3",
+              "e4",
+              "e5",
+              "e6",
+              "e7"
+            ],
+            "table_slice": {
+              "table_id": "e3",
+              "row_range": {
+                "start": 0,
+                "end": 2
+              },
+              "header_context_view_ids": []
+            },
+            "budget_status": "not_measured"
+          }
+        ],
+        "deferred": []
+      },
+      "probes": [
+        {
+          "chunk_id": "d1",
+          "chunk_range": {
+            "start": 9,
+            "end": 23
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 15
+            },
+            "evidence_quote": "신청서  1부를 제출한다.\n",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 15
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "docx",
+              "element_id": "e2"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "d2",
+          "chunk_range": {
+            "start": 9,
+            "end": 21
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 15,
+              "end": 27
+            },
+            "evidence_quote": "접수 방법을 확인한다.",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 15,
+                  "end": 27
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "docx",
+              "element_id": "e2"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "d1",
+          "chunk_range": {
+            "start": 13,
+            "end": 15
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 5,
+              "end": 7
+            },
+            "evidence_quote": "1부",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 5,
+                  "end": 7
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "docx",
+              "element_id": "e2"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "d3",
+          "chunk_range": {
+            "start": 19,
+            "end": 22
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 3
+            },
+            "evidence_quote": "신청서",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 3
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "docx",
+              "element_id": "e6"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "d3",
+          "chunk_range": {
+            "start": 22,
+            "end": 26
+          },
+          "expected": {
+            "status": "synthetic_content",
+            "mapping_precision": "unavailable",
+            "raw_range": null,
+            "evidence_quote": null,
+            "source_fragments": [],
+            "location_status": "unavailable",
+            "source": null,
+            "role": null
+          }
+        }
+      ]
+    },
+    {
+      "case_id": "docx_merged_table",
+      "input": {
+        "document_id": "merged",
+        "view_ids": [
+          "merged:e1",
+          "merged:e2",
+          "merged:e4",
+          "merged:e6",
+          "merged:e7",
+          "merged:e8",
+          "merged:e9",
+          "merged:e10"
+        ],
+        "boundaries": [
+          {
+            "view_id": "merged:e1",
+            "offsets": [
+              0,
+              8
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "merged:e2",
+            "offsets": [
+              0,
+              37
+            ],
+            "protected_ranges": [
+              {
+                "start": 0,
+                "end": 37,
+                "reason": "obligation_and_exception"
+              }
+            ],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "merged:e4",
+            "offsets": [
+              0,
+              5
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "merged:e6",
+            "offsets": [
+              0,
+              3
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "merged:e7",
+            "offsets": [
+              0
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "merged:e8",
+            "offsets": [
+              0,
+              5
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "merged:e9",
+            "offsets": [
+              0,
+              3
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          },
+          {
+            "view_id": "merged:e10",
+            "offsets": [
+              0,
+              6
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          }
+        ],
+        "context_allowlist": [
+          "merged:e1",
+          "merged:e4"
+        ],
+        "table_headers": [
+          {
+            "table_id": "e3",
+            "row_range": {
+              "start": 0,
+              "end": 1
+            },
+            "view_ids": [
+              "merged:e4"
+            ]
+          }
+        ],
+        "scenario": "boundary_demonstration"
+      },
+      "output": {
+        "retained_element_ids": [
+          "e1",
+          "e2",
+          "e3",
+          "e4",
+          "e5",
+          "e6",
+          "e7",
+          "e8",
+          "e9",
+          "e10"
+        ],
+        "chunks": [
+          {
+            "chunk_id": "m1",
+            "text": "가상 참여 안내\n신청자는 신청서를 제출한다. 다만, 면제 대상자는 제출하지 않는다.",
+            "parts": [
+              {
+                "role": "body",
+                "view_id": "merged:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 8
+                },
+                "text": "가상 참여 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 8
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n",
+                "chunk_range": {
+                  "start": 8,
+                  "end": 9
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "merged:e2",
+                "view_range": {
+                  "start": 0,
+                  "end": 37
+                },
+                "text": "신청자는 신청서를 제출한다. 다만, 면제 대상자는 제출하지 않는다.",
+                "chunk_range": {
+                  "start": 9,
+                  "end": 46
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e2"
+            ],
+            "table_slice": null,
+            "budget_status": "not_measured"
+          },
+          {
+            "chunk_id": "m2",
+            "text": "가상 참여 안내\n[표]\n준비 목록\n신청서 | \n[병합 셀] | 서명 확인",
+            "parts": [
+              {
+                "role": "context",
+                "view_id": "merged:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 8
+                },
+                "text": "가상 참여 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 8
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n[표]\n",
+                "chunk_range": {
+                  "start": 8,
+                  "end": 13
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "merged:e4",
+                "view_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "text": "준비 목록",
+                "chunk_range": {
+                  "start": 13,
+                  "end": 18
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n",
+                "chunk_range": {
+                  "start": 18,
+                  "end": 19
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "merged:e6",
+                "view_range": {
+                  "start": 0,
+                  "end": 3
+                },
+                "text": "신청서",
+                "chunk_range": {
+                  "start": 19,
+                  "end": 22
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": " | \n[병합 셀] | ",
+                "chunk_range": {
+                  "start": 22,
+                  "end": 35
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "merged:e8",
+                "view_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "text": "서명 확인",
+                "chunk_range": {
+                  "start": 35,
+                  "end": 40
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e3",
+              "e4",
+              "e5",
+              "e6",
+              "e7",
+              "e8"
+            ],
+            "table_slice": {
+              "table_id": "e3",
+              "row_range": {
+                "start": 0,
+                "end": 3
+              },
+              "header_context_view_ids": []
+            },
+            "budget_status": "not_measured"
+          },
+          {
+            "chunk_id": "m3",
+            "text": "가상 참여 안내\n[표]\n준비 목록\n동의서 | 온라인 제출",
+            "parts": [
+              {
+                "role": "context",
+                "view_id": "merged:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 8
+                },
+                "text": "가상 참여 안내",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 8
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n[표]\n",
+                "chunk_range": {
+                  "start": 8,
+                  "end": 13
+                }
+              },
+              {
+                "role": "context",
+                "view_id": "merged:e4",
+                "view_range": {
+                  "start": 0,
+                  "end": 5
+                },
+                "text": "준비 목록",
+                "chunk_range": {
+                  "start": 13,
+                  "end": 18
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": "\n",
+                "chunk_range": {
+                  "start": 18,
+                  "end": 19
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "merged:e9",
+                "view_range": {
+                  "start": 0,
+                  "end": 3
+                },
+                "text": "동의서",
+                "chunk_range": {
+                  "start": 19,
+                  "end": 22
+                }
+              },
+              {
+                "role": "synthetic",
+                "view_id": null,
+                "view_range": null,
+                "text": " | ",
+                "chunk_range": {
+                  "start": 22,
+                  "end": 25
+                }
+              },
+              {
+                "role": "body",
+                "view_id": "merged:e10",
+                "view_range": {
+                  "start": 0,
+                  "end": 6
+                },
+                "text": "온라인 제출",
+                "chunk_range": {
+                  "start": 25,
+                  "end": 31
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1",
+              "e3",
+              "e4",
+              "e9",
+              "e10"
+            ],
+            "table_slice": {
+              "table_id": "e3",
+              "row_range": {
+                "start": 3,
+                "end": 4
+              },
+              "header_context_view_ids": [
+                "merged:e4"
+              ]
+            },
+            "budget_status": "not_measured"
+          }
+        ],
+        "deferred": []
+      },
+      "probes": [
+        {
+          "chunk_id": "m1",
+          "chunk_range": {
+            "start": 9,
+            "end": 46
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 37
+            },
+            "evidence_quote": "신청자는 신청서를 제출한다. 다만, 면제 대상자는 제출하지 않는다.",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 37
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "merged",
+              "element_id": "e2"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "m2",
+          "chunk_range": {
+            "start": 13,
+            "end": 18
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 5
+            },
+            "evidence_quote": "준비 목록",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 5
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "merged",
+              "element_id": "e4"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "m2",
+          "chunk_range": {
+            "start": 19,
+            "end": 22
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 3
+            },
+            "evidence_quote": "신청서",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 3
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "merged",
+              "element_id": "e6"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "m2",
+          "chunk_range": {
+            "start": 35,
+            "end": 40
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 5
+            },
+            "evidence_quote": "서명 확인",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 5
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "merged",
+              "element_id": "e8"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "m3",
+          "chunk_range": {
+            "start": 13,
+            "end": 18
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 5
+            },
+            "evidence_quote": "준비 목록",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 5
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "merged",
+              "element_id": "e4"
+            },
+            "role": "context"
+          }
+        },
+        {
+          "chunk_id": "m3",
+          "chunk_range": {
+            "start": 25,
+            "end": 31
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 6
+            },
+            "evidence_quote": "온라인 제출",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 6
+                }
+              }
+            ],
+            "location_status": "single",
+            "source": {
+              "document_id": "merged",
+              "element_id": "e10"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "m2",
+          "chunk_range": {
+            "start": 22,
+            "end": 35
+          },
+          "expected": {
+            "status": "synthetic_content",
+            "mapping_precision": "unavailable",
+            "raw_range": null,
+            "evidence_quote": null,
+            "source_fragments": [],
+            "location_status": "unavailable",
+            "source": null,
+            "role": null
+          }
+        }
+      ]
+    },
+    {
+      "case_id": "oversized_unknown_order",
+      "input": {
+        "document_id": "unknown_location",
+        "view_ids": [
+          "unknown_location:e1"
+        ],
+        "boundaries": [
+          {
+            "view_id": "unknown_location:e1",
+            "offsets": [
+              0,
+              29
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          }
+        ],
+        "context_allowlist": [],
+        "table_headers": [],
+        "scenario": "simulate_oversized_atomic_unit"
+      },
+      "output": {
+        "retained_element_ids": [
+          "e1"
+        ],
+        "chunks": [],
+        "deferred": [
+          {
+            "view_id": "unknown_location:e1",
+            "view_range": {
+              "start": 0,
+              "end": 29
+            },
+            "reason": "no_safe_boundary"
+          }
+        ]
+      },
+      "probes": [
+        {
+          "chunk_id": null,
+          "chunk_range": null,
+          "expected": {
+            "status": "deferred",
+            "view_id": "unknown_location:e1",
+            "view_range": {
+              "start": 0,
+              "end": 29
+            }
+          }
+        }
+      ]
+    },
+    {
+      "case_id": "unicode_atomic",
+      "input": {
+        "document_id": "unicode",
+        "view_ids": [
+          "unicode:e1"
+        ],
+        "boundaries": [
+          {
+            "view_id": "unicode:e1",
+            "offsets": [
+              0,
+              3
+            ],
+            "protected_ranges": [],
+            "basis": "whole_element"
+          }
+        ],
+        "context_allowlist": [],
+        "table_headers": [],
+        "scenario": "boundary_demonstration"
+      },
+      "output": {
+        "retained_element_ids": [
+          "e1"
+        ],
+        "chunks": [
+          {
+            "chunk_id": "u1",
+            "text": "̈́\n",
+            "parts": [
+              {
+                "role": "body",
+                "view_id": "unicode:e1",
+                "view_range": {
+                  "start": 0,
+                  "end": 3
+                },
+                "text": "̈́\n",
+                "chunk_range": {
+                  "start": 0,
+                  "end": 3
+                }
+              }
+            ],
+            "structure_refs": [
+              "e1"
+            ],
+            "table_slice": null,
+            "budget_status": "not_measured"
+          }
+        ],
+        "deferred": []
+      },
+      "probes": [
+        {
+          "chunk_id": "u1",
+          "chunk_range": {
+            "start": 0,
+            "end": 1
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "expanded",
+            "raw_range": {
+              "start": 0,
+              "end": 1
+            },
+            "evidence_quote": "̈́",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 1
+                }
+              }
+            ],
+            "location_status": "unavailable",
+            "source": {
+              "document_id": "unicode",
+              "element_id": "e1"
+            },
+            "role": "body"
+          }
+        },
+        {
+          "chunk_id": "u1",
+          "chunk_range": {
+            "start": 0,
+            "end": 3
+          },
+          "expected": {
+            "status": "mapped",
+            "mapping_precision": "exact",
+            "raw_range": {
+              "start": 0,
+              "end": 2
+            },
+            "evidence_quote": "̈́\n",
+            "source_fragments": [
+              {
+                "span_index": 0,
+                "text_range": {
+                  "start": 0,
+                  "end": 2
+                }
+              }
+            ],
+            "location_status": "unavailable",
+            "source": {
+              "document_id": "unicode",
+              "element_id": "e1"
+            },
+            "role": "body"
+          }
+        }
+      ]
+    }
+  ]
+}

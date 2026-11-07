@@ -1,0 +1,271 @@
+{
+  "case_id": "hwp",
+  "description": "합성 HWP: 파서가 제공한 절 식별자·문단·표·셀을 보존하며 논리적 절을 페이지로 바꾸지 않는다.",
+  "input": {
+    "fixture_kind": "synthetic_parser_adapter_output",
+    "file_type": "hwp",
+    "order_status": "reported",
+    "surfaces": [],
+    "nodes": [
+      {
+        "ref": "h-title",
+        "parent_ref": null,
+        "type": "title",
+        "text": "가상 작은 실험 모집",
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 11,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": "section-0",
+            "paragraph_index": 0,
+            "table_index": null,
+            "cell": null,
+            "region": null,
+            "note": "제목 종류만 확인되었으며 제목 계층과 페이지는 제공되지 않았다."
+          }
+        ]
+      },
+      {
+        "ref": "h-body",
+        "parent_ref": null,
+        "type": "text",
+        "text": "참여자는 안내문을 확인한다.",
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 15,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": "section-0",
+            "paragraph_index": 1,
+            "table_index": null,
+            "cell": null,
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "h-table",
+        "parent_ref": null,
+        "type": "table",
+        "text": null,
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": null,
+            "end": null,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": "section-1",
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": null,
+            "region": null,
+            "note": null
+          }
+        ]
+      },
+      {
+        "ref": "h-cell",
+        "parent_ref": "h-table",
+        "type": "cell",
+        "text": "방문 제출",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "positions": [
+          {
+            "start": 0,
+            "end": 5,
+            "extraction_method": "text",
+            "surface_id": null,
+            "page": null,
+            "section": "section-1",
+            "paragraph_index": null,
+            "table_index": 0,
+            "cell": "A1",
+            "region": null,
+            "note": null
+          }
+        ]
+      }
+    ]
+  },
+  "output": {
+    "document_structure_version": "0.1.0",
+    "file_type": "hwp",
+    "order_status": "reported",
+    "surfaces": [],
+    "elements": [
+      {
+        "element_id": "e1",
+        "source_ref": "h-title",
+        "parent_id": null,
+        "kind": "heading",
+        "text": "가상 작은 실험 모집",
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 11
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": "section-0",
+              "paragraph_index": 0,
+              "table_index": null,
+              "cell": null,
+              "region": null,
+              "note": "제목 종류만 확인되었으며 제목 계층과 페이지는 제공되지 않았다."
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e2",
+        "source_ref": "h-body",
+        "parent_id": null,
+        "kind": "paragraph",
+        "text": "참여자는 안내문을 확인한다.",
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 15
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": "section-0",
+              "paragraph_index": 1,
+              "table_index": null,
+              "cell": null,
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e3",
+        "source_ref": "h-table",
+        "parent_id": null,
+        "kind": "table",
+        "text": null,
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": null,
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": "section-1",
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": null,
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      },
+      {
+        "element_id": "e4",
+        "source_ref": "h-cell",
+        "parent_id": "e3",
+        "kind": "cell",
+        "text": "방문 제출",
+        "heading_level": null,
+        "grid": {
+          "row": 0,
+          "column": 0,
+          "row_span": 1,
+          "column_span": 1
+        },
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 5
+            },
+            "extraction_method": "text",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": "section-1",
+              "paragraph_index": null,
+              "table_index": 0,
+              "cell": "A1",
+              "region": null,
+              "note": null
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "contract_projections": [
+    {
+      "element_id": "e2",
+      "span_index": 0,
+      "evidence_quote": "참여자는 안내문을 확인한다.",
+      "source_location": {
+        "page": null,
+        "section": "section-0",
+        "paragraph_index": 1,
+        "table_index": null,
+        "cell": null,
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "문단·표 번호는 추출기 기준 0부터 시작하며, 번호 범위는 절 안이다.",
+        "locator_type": "hwp_section"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    },
+    {
+      "element_id": "e4",
+      "span_index": 0,
+      "evidence_quote": "방문 제출",
+      "source_location": {
+        "page": null,
+        "section": "section-1",
+        "paragraph_index": null,
+        "table_index": 0,
+        "cell": "A1",
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "문단·표 번호는 추출기 기준 0부터 시작하며, 번호 범위는 절 안이다.",
+        "locator_type": "hwp_section"
+      },
+      "review_required": false,
+      "review_reasons": [],
+      "review_note": null
+    }
+  ]
+}

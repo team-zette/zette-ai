@@ -1,0 +1,94 @@
+{
+  "case_id": "unknown_location",
+  "description": "합성 위치 미확보: 확장자가 PDF여도 임의 페이지·문단을 만들지 않고 원문과 공백·줄바꿈·Unicode를 보존.",
+  "input": {
+    "fixture_kind": "synthetic_parser_adapter_output",
+    "file_type": "pdf",
+    "order_status": "unknown",
+    "surfaces": [],
+    "nodes": [
+      {
+        "ref": "u-text",
+        "parent_ref": null,
+        "type": "text",
+        "text": "신청자는  안내문을 읽고\n필요한 서류를 준비한다. 📝",
+        "heading_level": null,
+        "grid": null,
+        "positions": [
+          {
+            "start": 0,
+            "end": 29,
+            "extraction_method": "unknown",
+            "surface_id": null,
+            "page": null,
+            "section": null,
+            "paragraph_index": null,
+            "table_index": null,
+            "cell": null,
+            "region": null,
+            "note": "평문만 전달되어 원본 PDF의 페이지·문단·영역과 읽기 순서를 확인할 수 없다."
+          }
+        ]
+      }
+    ]
+  },
+  "output": {
+    "document_structure_version": "0.1.0",
+    "file_type": "pdf",
+    "order_status": "unknown",
+    "surfaces": [],
+    "elements": [
+      {
+        "element_id": "e1",
+        "source_ref": "u-text",
+        "parent_id": null,
+        "kind": "paragraph",
+        "text": "신청자는  안내문을 읽고\n필요한 서류를 준비한다. 📝",
+        "heading_level": null,
+        "grid": null,
+        "source_spans": [
+          {
+            "text_range": {
+              "start": 0,
+              "end": 29
+            },
+            "extraction_method": "unknown",
+            "position": {
+              "surface_id": null,
+              "page": null,
+              "section": null,
+              "paragraph_index": null,
+              "table_index": null,
+              "cell": null,
+              "region": null,
+              "note": "평문만 전달되어 원본 PDF의 페이지·문단·영역과 읽기 순서를 확인할 수 없다."
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "contract_projections": [
+    {
+      "element_id": "e1",
+      "span_index": 0,
+      "evidence_quote": "신청자는  안내문을 읽고\n필요한 서류를 준비한다. 📝",
+      "source_location": {
+        "page": null,
+        "section": null,
+        "paragraph_index": null,
+        "table_index": null,
+        "cell": null,
+        "image_region": null,
+        "locator_text": null,
+        "location_note": "평문만 전달되어 원본 PDF의 페이지·문단·영역과 읽기 순서를 확인할 수 없다.",
+        "locator_type": "document_scope"
+      },
+      "review_required": true,
+      "review_reasons": [
+        "other"
+      ],
+      "review_note": "원문 인용은 확보했으나 상세 위치를 확인할 수 없습니다."
+    }
+  ]
+}
