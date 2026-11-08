@@ -93,6 +93,16 @@ Gemini 문맥 판단용 핵심 지침과 입력·출력 책임 경계는
 [`docs/extraction_prompt.md`](docs/extraction_prompt.md)의 프롬프트 v1에
 정리되어 있습니다. 합성 예상 응답 3건의 오프라인 정합성 점검 결과와 실제 호출
 검증 항목도 포함합니다. 실제 Gemini 호출·추출 성능 검증은 후속 작업입니다.
+여섯 핵심 필드의 규칙 처리·Gemini 문맥 판단·공동 확인 책임과 근거·검토 신호는
+같은 문서의 [필드별 처리 분기표](docs/extraction_prompt.md#필드별-규칙gemini-처리-분기표)에 정리되어 있습니다.
+문단 문자열에서 날짜·기간 후보를 추출하는 [규칙 PoC와 합성 60사례 시험 결과](docs/extraction_prompt.md#날짜기간-규칙-추출-poc)도 확인할 수 있습니다.
+후보 누락·원문 충돌·출력 검증 실패의 구분과 후속 미결 질문은
+[충돌·누락 처리 및 결과 결합 전달 사항](docs/extraction_prompt.md#충돌누락-처리-기준과-결과-결합-전달-사항)에 정리했습니다.
+실행 방법은 다음과 같습니다.
+
+```bash
+.venv/bin/python -m unittest discover -s tests -p 'test_date_rules.py' -v
+```
 
 ### 7. 주요 파일
 ## 문서 구조·텍스트 정제·분할

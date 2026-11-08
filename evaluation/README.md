@@ -49,6 +49,17 @@ Zette AI의 문서 정보 추출 결과를 검증하기 위한 평가 데이터�
 메타데이터의 동기·비동기 성공 봉투 6건에 넣어 계약 연결을 검사합니다.
 실제 파일이나 모델 호출을 실행하거나 측정한 결과가 아닙니다.
 
+`examples/date_rule_examples.json`은 날짜 규칙 PoC용 공개 합성 표현 60건(기존 45건·추가 회귀 15건)과
+수작업 예상 후보다. 기존 프롬프트의 수작업 날짜 후보와 구분하며 실제
+평가 문서·Gemini 응답은 포함하지 않는다. 원문·실행 결과·미지원 범위는
+[규칙 PoC 문서](../docs/extraction_prompt.md#날짜기간-규칙-추출-poc)에 기록한다.
+아래 테스트로 추출값·원문 문자 범위·기존 날짜 스키마와 의미 규칙을 확인한다.
+이 fixture는 기존 `validate_examples.py`의 검사 대상에 자동 포함되지 않는다.
+
+```bash
+.venv/bin/python -m unittest discover -s tests -p 'test_date_rules.py' -v
+```
+
 실제 정답 내용을 하드코딩한 `scripts/build_labels.py`와 실제 Y01 정답 예시는
 로컬에 보존하되 Git 공개 대상에서 제외합니다. 파일별 판단과 조치는
 [`PUBLIC_SAFETY_REVIEW.md`](PUBLIC_SAFETY_REVIEW.md)에 기록합니다.
