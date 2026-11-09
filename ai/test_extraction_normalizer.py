@@ -6,6 +6,9 @@ from jsonschema import Draft202012Validator, FormatChecker
 from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_validator import validate_grounding, validate_cross_field_consistency
 from evaluation.validators.validation_helpers import lint_answer
+from ai.extraction_errors import OutputValidationError
+from ai.extraction_errors import ExtractionInputError
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -126,15 +129,18 @@ def test_relative_deadline_recovery():
     else:
         raise AssertionError("상충하는 상대적 마감일을 허용했습니다")
 
-    # 3. 일치하는 후보가 없으면 임의로 정보 생성하지 않음
-    unmatched = _align_date_with_candidates(
-        missing, quote, 99, document, "test"
-    )
-
-    for key in ("relative_to_event", "offset_value", "offset_unit", "boundary"):
-        assert unmatched[key] is None, f"{key}에 근거 없는 값이 생성됨"
-
-    print("PASS: 일치 후보가 없으면 정보 생성하지 않음")
+        # 3. 일치하는 후보가 없으면 검증되지 않은 날짜를 거부
+    try:
+        _align_date_with_candidates(
+            missing, quote, 99, document, "test"
+        )
+    except OutputValidationError as exc:
+        assert exc.reason == "UNVERIFIED_DATE_CANDIDATE"
+        print("PASS: 일치 후보가 없는 상대적 마감일 거부")
+    else:
+        raise AssertionError(
+            "일치하는 후보가 없는데도 상대적 마감일을 허용했습니다."
+        )
 
 
 def test_action_source_repair():
@@ -186,6 +192,49 @@ def test_action_source_repair():
     )
     print("PASS: 잘못된 문단 위치 복구 거부")
 
+def test_required_document_quote_recovery():
+    """서류 인용 복구 시 필수 여부를 확정하지 않는지 검증한다."""
+
+    document_input = {
+    "document_complete": True,
+    "paragraphs": [
+        {
+                    "text": "신분증은 제출하지 않아도 됩니다.",
+                    "source_location": {
+                        "paragraph_index": 0
+                    }
+                }
+            ],
+            "date_candidates": [],
+        }
+
+    intermediate = {
+        "fields": {field: [] for field in FIELDS}
+    }
+
+    intermediate["fields"]["required_documents"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "evidence_quote": "신분증은 반드시 제출해야 합니다.",
+        "source_value": "신분증",
+        "normalized_value": {
+            "name": "신분증",
+            "requiredness": "required",
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    result = normalize_extraction(intermediate, document_input)
+
+    document = result["fields"]["required_documents"][0]
+    normalized = document["normalized_value"]
+
+    assert normalized["requiredness"] == "unknown"
+    assert "normalization_uncertain" in document["review_reasons"]
+    assert document["evidence_quote"] == "신분증은 제출하지 않아도 됩니다."
+
+    print("PASS: 서류 인용 복구 시 requiredness unknown 처리")
 
 def test_review_reason_alias():
     """검토 사유 별칭 변환 및 알 수 없는 값 거부 검사."""
@@ -244,9 +293,719 @@ def test_review_reason_alias():
     assert list(validator.iter_errors(invalid_result))
     print("PASS: 알 수 없는 검토 사유 거부")
 
+def test_separate_recruitment_deadlines():
+    """서로 다른 모집 차수의 마감일을 충돌로 묶지 않는지 검증한다."""
 
+    examples = json.loads(
+        (ROOT / "evaluation/examples/extraction_prompt_examples.json")
+        .read_text(encoding="utf-8")
+    )["examples"]
+
+    # 기존 정상 문서의 입력 형식을 재사용한다.
+    example = next(
+        e for e in examples
+        if e["example_id"] == "conflicting_deadlines"
+    )
+    document_input = deepcopy(example["input"])
+
+    # 기존 문단 위치와 source_location 구조를 유지하면서
+    # 서로 다른 모집 차수의 제목을 추가한다.
+    document_input["paragraphs"][1]["text"] = "1차 모집"
+    document_input["paragraphs"][2]["text"] = (
+        "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다."
+    )
+    document_input["paragraphs"][3]["text"] = "2차 모집"
+    document_input["paragraphs"][4]["text"] = (
+        "신청자는 2027년 5월 11일 18:00까지 신청서를 제출해야 합니다."
+    )
+    document_input["paragraphs"][5]["text"] = (
+        "1차 모집과 2차 모집은 별도로 진행됩니다."
+    )
+
+    # 날짜 후보의 원문과 문단 위치도 수정한다.
+    for candidate in document_input["date_candidates"]:
+        index = candidate["source_location"]["paragraph_index"]
+        candidate["source_text"] = document_input["paragraphs"][index]["text"]
+
+    intermediate = {
+        "fields": {field: [] for field in FIELDS}
+    }
+
+    for index, iso in [
+        (2, "2027-05-10T17:00:00+09:00"),
+        (4, "2027-05-11T18:00:00+09:00"),
+    ]:
+        quote = document_input["paragraphs"][index]["text"]
+        intermediate["fields"]["final_deadlines"].append({
+            "item_status": "present",
+            "paragraph_index": index,
+            "evidence_quote": quote,
+            "source_value": quote,
+            "normalized_value": {
+                "date_type": "exact_datetime",
+                "start_iso": iso,
+                "end_iso": iso,
+                "timezone": "Asia/Seoul",
+                "precision": "minute",
+            },
+            "review_reasons": [],
+            "review_note": None,
+        })
+
+    result = normalize_extraction(intermediate, document_input)
+    deadlines = result["fields"]["final_deadlines"]
+
+    assert len(deadlines) == 2
+
+    for deadline in deadlines:
+        assert deadline["normalized_value"]["date_type"] != "conflict", (
+            "서로 다른 모집 차수의 마감일이 충돌로 처리되었습니다."
+        )
+
+    print("PASS: 서로 다른 모집 차수의 마감일 분리")
+
+
+def test_missing_date_candidates_rejected():
+    """날짜 후보가 없으면 추출 날짜를 확정하지 않는다."""
+
+    examples = json.loads(
+        (ROOT / "evaluation/examples/extraction_prompt_examples.json")
+        .read_text(encoding="utf-8")
+    )["examples"]
+
+    example = next(
+        e for e in examples
+        if e["example_id"] == "conflicting_deadlines"
+    )
+
+    document_input = deepcopy(example["input"])
+    document_input["date_candidates"] = []
+
+    intermediate = {
+        "fields": {field: [] for field in FIELDS}
+    }
+
+    quote = document_input["paragraphs"][2]["text"]
+
+    intermediate["fields"]["final_deadlines"] = [{
+        "item_status": "present",
+        "paragraph_index": 2,
+        "evidence_quote": quote,
+        "source_value": quote,
+        "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": "2027-05-10T17:00:00+09:00",
+            "end_iso": "2027-05-10T17:00:00+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    try:
+        normalize_extraction(intermediate, document_input)
+    except OutputValidationError:
+        print("PASS: 날짜 후보가 없을 때 추출 날짜 거부")
+        return
+
+    raise AssertionError(
+        "날짜 후보가 없는데도 추출 날짜가 확정되었습니다."
+    )
+def test_unverified_conflict_dates_rejected():
+    """날짜 후보에 없는 충돌 날짜를 거부하는지 검증한다."""
+    from ai.extraction_normalizer import _resolve_conflicting_dates
+    from ai.extraction_errors import OutputValidationError
+
+    examples = json.loads(
+        (ROOT / "evaluation/examples/extraction_prompt_examples.json")
+        .read_text(encoding="utf-8")
+    )["examples"]
+
+    example = next(
+        e for e in examples
+        if e["example_id"] == "conflicting_deadlines"
+    )
+
+    document_input = deepcopy(example["input"])
+
+    # 실제 후보에는 5월 10일과 5월 11일만 존재한다.
+    # 검증되지 않은 12월 31일을 충돌 값에 추가한다.
+    intermediate = {
+        "fields": {field: [] for field in FIELDS}
+    }
+
+    intermediate["fields"]["final_deadlines"] = [{
+        "item_status": "present",
+        "paragraph_index": 2,
+        "normalized_value": {
+            "date_type": "conflict",
+            "start_iso": None,
+            "end_iso": None,
+            "conflict_values": [
+                "2027-05-10T17:00:00+09:00",
+                "2027-12-31T23:59:00+09:00",
+            ],
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    try:
+        _resolve_conflicting_dates(intermediate, document_input)
+    except OutputValidationError:
+        print("PASS: 후보에 없는 충돌 날짜 거부")
+        return
+
+    raise AssertionError(
+        "날짜 후보에 없는 충돌 날짜가 허용되었습니다."
+    )
+
+def test_separate_rounds_explicit_conflict_rejected():
+    """서로 다른 모집 차수의 날짜를 명시적 충돌로 묶으면 거부한다."""
+    from ai.extraction_normalizer import _resolve_conflicting_dates
+    from ai.extraction_errors import OutputValidationError
+
+    examples = json.loads(
+        (ROOT / "evaluation/examples/extraction_prompt_examples.json")
+        .read_text(encoding="utf-8")
+    )["examples"]
+
+    example = next(
+        e for e in examples
+        if e["example_id"] == "conflicting_deadlines"
+    )
+    document_input = deepcopy(example["input"])
+
+    # 서로 다른 모집 차수로 문서 변경
+    document_input["paragraphs"][1]["text"] = "1차 모집"
+    document_input["paragraphs"][2]["text"] = (
+        "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다."
+    )
+    document_input["paragraphs"][3]["text"] = "2차 모집"
+    document_input["paragraphs"][4]["text"] = (
+        "신청자는 2027년 5월 11일 18:00까지 신청서를 제출해야 합니다."
+    )
+
+    for candidate in document_input["date_candidates"]:
+        index = candidate["source_location"]["paragraph_index"]
+        candidate["source_text"] = document_input["paragraphs"][index]["text"]
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+
+    intermediate["fields"]["final_deadlines"] = [{
+        "item_status": "present",
+        "paragraph_index": 2,
+        "normalized_value": {
+            "date_type": "conflict",
+            "start_iso": None,
+            "end_iso": None,
+            "conflict_values": [
+                "2027-05-10T17:00:00+09:00",
+                "2027-05-11T18:00:00+09:00",
+            ],
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    try:
+        _resolve_conflicting_dates(intermediate, document_input)
+    except OutputValidationError:
+        print("PASS: 서로 다른 모집 차수의 명시적 충돌 거부")
+        return
+
+    raise AssertionError(
+        "서로 다른 모집 차수의 날짜를 충돌로 허용했습니다."
+    )
+
+def test_invalid_source_location_rejected():
+    """원문 문단의 source_location이 잘못되면 거부한다."""
+
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [
+            {
+                "text": "신청자는 신청서를 제출해야 합니다.",
+                "source_location": {
+                    "paragraph_index": 999
+                },
+            }
+        ],
+        "date_candidates": [],
+    }
+
+    intermediate = {
+        "fields": {field: [] for field in FIELDS}
+    }
+
+    try:
+        normalize_extraction(intermediate, document_input)
+
+    except (ExtractionInputError, OutputValidationError) as exc:
+        print("발생한 오류:", type(exc).__name__)
+        print("오류 사유:", getattr(exc, "reason", None))
+        print("오류 메시지:", str(exc))
+
+        if getattr(exc, "reason", None) == "INVALID_SOURCE_LOCATION":
+            print("PASS: 잘못된 source_location 거부")
+            return
+
+        raise AssertionError(
+            "source_location이 아닌 다른 이유로 거부되었습니다."
+        ) from exc
+
+    raise AssertionError(
+        "잘못된 source_location이 허용되었습니다."
+    )
+
+def test_source_value_not_in_source_rejected():
+    """원문에 없는 source_value를 그대로 출력하면 안 된다."""
+
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [
+            {
+                "text": "신청자는 신청서를 제출해야 합니다.",
+                "source_location": {"paragraph_index": 0},
+            }
+        ],
+        "date_candidates": [],
+    }
+
+    intermediate = {
+    "fields": {field: [] for field in FIELDS}
+}
+
+    intermediate["fields"]["required_actions"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "source_value": "신청자는 여권을 제출해야 합니다.",
+        "evidence_quote": "신청자는 신청서를 제출해야 합니다.",
+        "normalized_value": {
+            "action": "신청서 제출",
+            "timing_relation": "unknown",
+            "due_date": None,
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+    try:
+        result = normalize_extraction(intermediate, document_input)
+    except (ExtractionInputError, OutputValidationError) as exc:
+        print("발생한 오류:", type(exc).__name__)
+        print("오류 사유:", getattr(exc, "reason", None))
+        print("오류 메시지:", str(exc))
+        raise
+
+    actual = result["fields"]["required_actions"][0]["source_value"]
+
+    assert actual != "신청자는 여권을 제출해야 합니다.", (
+        "원문에 없는 source_value가 그대로 출력되었습니다."
+    )
+
+    print("PASS: 원문에 없는 source_value 보정")
+    action = result["fields"]["required_actions"][0]
+    assert action["review_required"] is True
+    assert "normalization_uncertain" in action["review_reasons"]
+    assert action["review_note"]
+
+def test_source_location_checked_for_every_paragraph():
+    """마지막 문단이 아니라 모든 문단의 source_location을 검사한다."""
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [
+            {"text": "첫 문단입니다.", "source_location": {"paragraph_index": 5}},
+            {"text": "둘째 문단입니다.", "source_location": {"paragraph_index": 1}},
+        ],
+        "date_candidates": [],
+    }
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+
+    try:
+        normalize_extraction(intermediate, document_input)
+    except ExtractionInputError as exc:
+        assert exc.reason == "INVALID_SOURCE_LOCATION"
+        print("PASS: 첫 문단의 잘못된 source_location 거부")
+    else:
+        raise AssertionError("첫 문단의 잘못된 source_location이 허용되었습니다.")
+
+
+def test_repaired_document_quote_requires_review():
+    """서류 인용을 자동 복구하면 검토 사유와 설명이 남아야 한다. (리뷰 #8)"""
+    from ai.gemini_extractor import repair_document_quotes
+
+    paragraph = "신분증을 반드시 제출해야 합니다."
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [
+            {"text": paragraph, "source_location": {"paragraph_index": 0}},
+        ],
+        "date_candidates": [],
+    }
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_documents"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "evidence_quote": "신분증을 반드시 제출헤야 합니다.",  # 한 글자 오탈자
+        "source_value": "신분증",
+        "normalized_value": {"name": "신분증", "requiredness": "required"},
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    repair_document_quotes(intermediate, document_input)
+    item = intermediate["fields"]["required_documents"][0]
+    assert item["evidence_quote"] == paragraph
+    assert "normalization_uncertain" in item["review_reasons"]
+    assert item["review_note"]
+
+    result = normalize_extraction(intermediate, document_input)
+    assert result["fields"]["required_documents"][0]["review_required"] is True
+    print("PASS: 서류 인용 복구 시 review_required=true")
+
+
+def test_date_candidate_from_other_paragraph_rejected():
+    """같은 날짜라도 다른 문단의 후보로는 검증을 통과할 수 없다. (리뷰 #3)"""
+    from ai.extraction_validator import validate_date_candidates
+
+    paragraphs = [
+        {"text": "제출 마감은 2027년 5월 10일입니다.",
+         "source_location": {"paragraph_index": 0}},
+        {"text": "활동 시작일은 2027년 5월 10일입니다.",
+         "source_location": {"paragraph_index": 1}},
+    ]
+    date_value = {
+        "date_type": "exact_date",
+        "start_iso": "2027-05-10",
+        "end_iso": "2027-05-10",
+        "timezone": None,
+        "precision": "date",
+        "conflict_values": [],
+        "relative_to_event": None,
+        "offset_value": None,
+        "offset_unit": None,
+        "boundary": None,
+    }
+
+    def candidate(index):
+        return {
+            "source_text": "2027년 5월 10일",
+            "source_location": {"paragraph_index": index},
+            "normalized_value": deepcopy(date_value),
+        }
+
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["final_deadlines"] = [{
+        "item_id": "DL-001",
+        "item_status": "present",
+        "evidence_quote": paragraphs[0]["text"],
+        "source_location": {"paragraph_index": 0},
+        "normalized_value": deepcopy(date_value),
+    }]
+
+    # 1. 활동 시작일 문단의 후보만 있으면 거부
+    document_input = {
+        "document_complete": True,
+        "paragraphs": paragraphs,
+        "date_candidates": [candidate(1)],
+    }
+    try:
+        validate_date_candidates(result, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "DATE_CANDIDATE_MISMATCH"
+        print("PASS: 다른 문단의 같은 날짜 후보 거부")
+    else:
+        raise AssertionError("다른 문단의 날짜 후보로 검증을 통과했습니다.")
+
+    # 2. 같은 날짜가 두 문단에 있으면 마감 문단의 후보로 통과
+    document_input["date_candidates"] = [candidate(0), candidate(1)]
+    validate_date_candidates(result, document_input)
+    print("PASS: 같은 날짜가 여러 문단에 있을 때 위치로 구분")
+
+def test_due_date_dependency_mismatch():
+    """연결된 마감일과 실행사항의 날짜가 다르면 거부한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
+
+    result = {
+        "fields": {
+            field: [] for field in FIELDS
+        }
+    }
+
+    result["fields"]["final_deadlines"] = [{
+        "item_id": "DL-001",
+        "item_status": "present",
+        "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2027-03-20",
+            "end_iso": "2027-03-20",
+            "timezone": None,
+            "precision": "date",
+        },
+    }]
+
+    result["fields"]["required_actions"] = [{
+        "item_id": "ACT-001",
+        "item_status": "present",
+        "normalized_value": {
+            "due_date": {
+                "date_type": "exact_date",
+                "start_iso": "2027-03-10",
+                "end_iso": "2027-03-10",
+                "timezone": None,
+                "precision": "date",
+            },
+            "dependency_item_ids": ["DL-001"],
+        },
+    }]
+
+    try:
+        validate_cross_field_consistency(result)
+    except OutputValidationError as exc:
+        assert exc.reason == "CROSS_FIELD_INCONSISTENT"
+        print("PASS: 연결된 마감일과 due_date 불일치 거부")
+    else:
+        raise AssertionError(
+            "연결된 마감일과 due_date가 다른데도 통과했습니다."
+        )
+def test_due_date_dependency_match():
+    """연결된 마감일과 실행사항의 날짜가 같으면 통과한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
+
+    date_value = {
+        "date_type": "exact_date",
+        "start_iso": "2027-03-10",
+        "end_iso": "2027-03-10",
+        "timezone": None,
+        "precision": "date",
+    }
+
+    result = {
+        "fields": {field: [] for field in FIELDS}
+    }
+
+    result["fields"]["final_deadlines"] = [{
+        "item_id": "DL-001",
+        "item_status": "present",
+        "normalized_value": date_value.copy(),
+    }]
+
+    result["fields"]["required_actions"] = [{
+        "item_id": "ACT-001",
+        "item_status": "present",
+        "normalized_value": {
+            "due_date": date_value.copy(),
+            "dependency_item_ids": ["DL-001"],
+        },
+    }]
+
+    validate_cross_field_consistency(result)
+    print("PASS: 연결된 마감일과 due_date 일치 허용")
+
+def test_relative_due_date_dependency_mismatch():
+    """연결된 상대기한의 offset_value가 다르면 거부한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
+
+    relative_date = {
+        "date_type": "relative_deadline",
+        "start_iso": None,
+        "end_iso": None,
+        "timezone": None,
+        "precision": None,
+        "relative_to_event": "선정 결과 발표",
+        "offset_value": 7,
+        "offset_unit": "day",
+        "boundary": "within",
+    }
+
+    result = {
+        "fields": {field: [] for field in FIELDS}
+    }
+
+    result["fields"]["final_deadlines"] = [{
+        "item_id": "DL-001",
+        "item_status": "present",
+        "normalized_value": relative_date.copy(),
+    }]
+
+    action_due_date = relative_date.copy()
+    action_due_date["offset_value"] = 14
+
+    result["fields"]["required_actions"] = [{
+        "item_id": "ACT-001",
+        "item_status": "present",
+        "normalized_value": {
+            "due_date": action_due_date,
+            "dependency_item_ids": ["DL-001"],
+        },
+    }]
+
+    try:
+        validate_cross_field_consistency(result)
+    except OutputValidationError as exc:
+        assert exc.reason == "CROSS_FIELD_INCONSISTENT"
+        print("PASS: 상대기한 offset_value 불일치 거부")
+    else:
+        raise AssertionError(
+            "상대기한 offset_value가 다른데도 통과했습니다."
+        )
+CONFLICT_A = "본문: 신청서는 2027년 5월 10일 17:00까지 제출해야 합니다."
+CONFLICT_B = "일정 안내: 신청서는 2027년 5월 11일 18:00까지 제출해야 합니다."
+ACTIVITY_C = "활동은 2027년 5월 11일 18:00에 시작합니다."
+ISO_1 = "2027-05-10T17:00:00+09:00"
+ISO_2 = "2027-05-11T18:00:00+09:00"
+
+
+def _doc(texts, candidates):
+    return {
+        "document_complete": True,
+        "paragraphs": [
+            {"text": text, "source_location": {"paragraph_index": i}}
+            for i, text in enumerate(texts)
+        ],
+        "date_candidates": candidates,
+    }
+
+
+def _candidate(index, source_text, iso):
+    return {
+        "source_text": source_text,
+        "source_location": {"paragraph_index": index},
+        "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": iso,
+            "end_iso": iso,
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+        },
+    }
+
+
+def _conflict_result(index, quote, values):
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["final_deadlines"] = [{
+        "item_id": "DL-001",
+        "item_status": "present",
+        "evidence_quote": quote,
+        "source_value": quote,
+        "source_location": {"paragraph_index": index},
+        "normalized_value": {
+            "date_type": "conflict",
+            "start_iso": None,
+            "end_iso": None,
+            "precision": "minute",
+            "conflict_values": values,
+        },
+    }]
+    return result
+
+
+def _expect_date_mismatch(result, document_input, message):
+    from ai.extraction_validator import validate_date_candidates
+
+    try:
+        validate_date_candidates(result, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "DATE_CANDIDATE_MISMATCH"
+        print(f"PASS: {message}")
+    else:
+        raise AssertionError(f"통과하면 안 됩니다: {message}")
+
+
+def test_validator_conflict_rules():
+    """리뷰 #4: validator가 충돌 날짜의 근거·모집 차수·제출 의무를 확인한다."""
+    from ai.extraction_validator import validate_date_candidates
+
+    both = [
+        _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+        _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+    ]
+
+    # 1. 같은 제출 의무의 충돌은 통과 (본문/일정 안내 머리말은 무시)
+    validate_date_candidates(
+        _conflict_result(0, CONFLICT_A, [ISO_1, ISO_2]),
+        _doc([CONFLICT_A, CONFLICT_B], both),
+    )
+    print("PASS: 같은 제출 의무의 충돌 허용")
+
+    # 2. 후보가 비어 있으면 원문에 없는 충돌 날짜 거부
+    _expect_date_mismatch(
+        _conflict_result(0, CONFLICT_A, [ISO_1, ISO_2]),
+        _doc([CONFLICT_A, CONFLICT_B], []),
+        "후보가 없을 때 충돌 날짜 거부",
+    )
+
+    # 3. 마감일과 활동 시작일을 하나의 충돌로 묶으면 거부
+    _expect_date_mismatch(
+        _conflict_result(0, CONFLICT_A, [ISO_1, ISO_2]),
+        _doc([CONFLICT_A, ACTIVITY_C], both),
+        "서로 다른 일정의 날짜를 충돌로 묶으면 거부",
+    )
+
+    # 4. 서로 다른 모집 차수의 날짜를 충돌로 묶으면 거부
+    _expect_date_mismatch(
+        _conflict_result(1, CONFLICT_A, [ISO_1, ISO_2]),
+        _doc(
+            ["1차 모집", CONFLICT_A, "2차 모집", CONFLICT_B],
+            [
+                _candidate(1, "2027년 5월 10일 17:00", ISO_1),
+                _candidate(3, "2027년 5월 11일 18:00", ISO_2),
+            ],
+        ),
+        "validator: 서로 다른 모집 차수의 충돌 거부",
+    )
+
+
+def test_normalizer_explicit_conflict_other_obligation_rejected():
+    """normalizer도 같은 기준으로 다른 제출 의무의 명시적 충돌을 거부한다."""
+    from ai.extraction_normalizer import _resolve_conflicting_dates
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "normalized_value": {
+            "date_type": "conflict",
+            "start_iso": None,
+            "end_iso": None,
+            "conflict_values": [ISO_1, ISO_2],
+        },
+    }]
+
+    try:
+        _resolve_conflicting_dates(
+            intermediate,
+            _doc(
+                [CONFLICT_A, ACTIVITY_C],
+                [
+                    _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+                    _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+                ],
+            ),
+        )
+    except OutputValidationError as exc:
+        assert exc.reason == "UNVERIFIED_DATE_CONFLICT"
+        print("PASS: normalizer: 다른 제출 의무의 명시적 충돌 거부")
+    else:
+        raise AssertionError("다른 제출 의무의 날짜를 충돌로 허용했습니다.")
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
     test_action_source_repair()
     test_review_reason_alias()
+    test_required_document_quote_recovery()
+    test_separate_recruitment_deadlines()
+    test_missing_date_candidates_rejected()
+    test_unverified_conflict_dates_rejected()
+    test_separate_rounds_explicit_conflict_rejected()
+    test_invalid_source_location_rejected()
+    test_source_value_not_in_source_rejected()
+    test_due_date_dependency_mismatch()
+    test_due_date_dependency_match()
+    test_relative_due_date_dependency_mismatch()
+    test_source_location_checked_for_every_paragraph()
+    test_repaired_document_quote_requires_review()
+    test_date_candidate_from_other_paragraph_rejected()
+    test_validator_conflict_rules()
+    test_normalizer_explicit_conflict_other_obligation_rejected()

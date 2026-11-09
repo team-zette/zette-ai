@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ai.extraction_errors import ExtractionInputError, OutputValidationError
+from ai.schedule_context import classify_conflict_dates, obligation_key
 from ai.text_utils import locate_text
 
 
@@ -330,7 +331,6 @@ def _align_date_with_candidates(
         ):
             continue
 
-
         # 상대적 마감일의 누락된 세부 정보를 날짜 후보로 보완
         if value.get("date_type") == "relative_deadline":
             relative_keys = (
@@ -362,7 +362,6 @@ def _align_date_with_candidates(
                         reason="RELATIVE_DEADLINE_MISMATCH",
                     )
 
-
         candidate_timezone = expected.get("timezone")
         current_timezone = value.get("timezone")
 
@@ -381,7 +380,15 @@ def _align_date_with_candidates(
 
         return value
 
-    return value
+    # conflict는 여러 날짜를 포함하므로 별도의 충돌 검증 로직에서 처리한다.
+    if value.get("date_type") == "conflict":
+        return value
+
+    # 일반 날짜는 검증된 후보가 없으면 확정할 수 없다.
+    raise OutputValidationError(
+        f"{label}: 추출 날짜와 일치하는 검증된 날짜 후보가 없습니다.",
+        reason="UNVERIFIED_DATE_CANDIDATE",
+    )
 
 
 # =========================================================
@@ -620,7 +627,8 @@ def _link_deadline_dependencies(output: dict) -> None:
     """같은 문단의 마감일을 실행사항의 dependency_item_ids에 연결한다.
 
     최종 item_id가 정해진 뒤에 Python이 연결하므로 모델이 ID를
-    미리 예측할 필요가 없다. 모델이 이미 넣은 연결은 보존한다.
+    미리 예측할 필요가 없다. 모델이 넣은 연결은 사용하지 않고
+    원문 위치와 인용 근거로 다시 계산한다.
     """
     deadlines = output["fields"]["final_deadlines"]
 
@@ -633,7 +641,8 @@ def _link_deadline_dependencies(output: dict) -> None:
         if not isinstance(normalized, dict):
             continue
 
-        dependencies = normalized.setdefault("dependency_item_ids", [])
+        dependencies = []
+        normalized["dependency_item_ids"] = dependencies
 
         for deadline in deadlines:
             if (
@@ -730,7 +739,8 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
     """후보에 확인된 동일 신청 의무의 상충 마감만 conflict로 표시한다.
 
     중간 JSON이 이미 conflict_values를 갖는 경우도 검증한다.
-    독립적인 일정은 충돌로 취급하지 않는다.
+    같은 모집 차수·같은 제출 의무의 판단 기준은 ai.schedule_context를
+    따르며, validator도 같은 기준으로 최종 결과를 검증한다.
     """
     result = deepcopy(intermediate)
     fields = result.get("fields", {})
@@ -773,23 +783,12 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
             return iso
         return None
 
-    # 날짜가 다르더라도 원문에 같은 제출 의무가 있어야 충돌로 묶는다.
-    def obligation(item):
-        index = item.get("paragraph_index")
-        if type(index) is not int or not 0 <= index < len(paragraphs):
-            return None
-        line = paragraphs[index].get("text", "")
-        if not isinstance(line, str):
-            return None
-        # 문장 앞의 '본문:', '일정 안내:' 같은 출처 표시를 제외한다.
-        line = re.sub(r"^(?:본문|일정\s*안내)\s*:\s*", "", line)
-        line = re.sub(r"20\d{2}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*\d{1,2}:\d{2})?", "<DATE>", line)
-        return re.sub(r"\s+", "", line)
-
     for field in ("periods", "final_deadlines"):
         items = fields.get(field, [])
         if not isinstance(items, list):
             continue
+
+        # 날짜가 다르더라도 같은 모집 차수의 동일한 제출 의무일 때만 충돌로 묶는다.
         groups = {}
         for item in items:
             if not isinstance(item, dict) or item.get("item_status") != "present":
@@ -799,7 +798,7 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
                 continue
             if field != "final_deadlines":
                 continue  # 서로 다른 기간은 충돌로 자동 묶지 않는다.
-            key = obligation(item)
+            key = obligation_key(paragraphs, item.get("paragraph_index"))
             iso = verified(item)
             if key and iso:
                 groups.setdefault(key, []).append((item, iso))
@@ -828,9 +827,41 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
             if not isinstance(val, dict) or val.get("date_type") != "conflict":
                 continue
             values = val.get("conflict_values", [])
-            if not isinstance(values, list) or len(set(v for v in values if isinstance(v, str))) < 2:
+
+            if (
+                not isinstance(values, list)
+                or len(values) < 2
+                or any(not isinstance(v, str) for v in values)
+                or len(set(values)) != len(values)
+            ):
                 raise OutputValidationError(
-                    f"{field}: 충돌 날짜가 최소 두 개 필요합니다.", reason="UNVERIFIED_DATE_CONFLICT")
+                    f"{field}: 충돌 날짜는 서로 다른 문자열 2개 이상이어야 합니다.",
+                    reason="UNVERIFIED_DATE_CONFLICT",
+                )
+
+            # 각 날짜가 원문 후보로 확인되고, 이 항목과 같은 모집 차수의
+            # 동일한 제출 의무에서 나온 것이어야 한다.
+            missing, other_obligation = classify_conflict_dates(
+                paragraphs,
+                candidates,
+                item.get("paragraph_index"),
+                values,
+            )
+
+            if missing:
+                raise OutputValidationError(
+                    f"{field}: 충돌 날짜 중 원문 후보로 확인되지 않은 값이 있습니다. "
+                    f"({missing})",
+                    reason="UNVERIFIED_DATE_CONFLICT",
+                )
+
+            if other_obligation:
+                raise OutputValidationError(
+                    f"{field}: 같은 모집 차수의 동일한 제출 의무가 아닌 날짜를 "
+                    f"충돌로 묶을 수 없습니다. ({other_obligation})",
+                    reason="UNVERIFIED_DATE_CONFLICT",
+                )
+
             val["start_iso"] = None
             val["end_iso"] = None
             reasons = item.setdefault("review_reasons", [])
@@ -884,6 +915,19 @@ def normalize_extraction(
                 "source_location 객체가 필요합니다.",
                 reason="INVALID_PARAGRAPH",
             )
+
+        # 모든 문단의 위치 정보가 실제 문단 번호와 일치하는지 확인한다.
+        source_location = paragraph["source_location"]
+
+        if "paragraph_index" in source_location:
+            location_index = source_location["paragraph_index"]
+
+            if type(location_index) is not int or location_index != index:
+                raise ExtractionInputError(
+                    f"paragraphs[{index}].source_location의 "
+                    "paragraph_index가 실제 문단 번호와 일치하지 않습니다.",
+                    reason="INVALID_SOURCE_LOCATION",
+                )
 
     if not isinstance(intermediate, dict):
         raise OutputValidationError(
@@ -1016,10 +1060,22 @@ def normalize_extraction(
                     # 원문 문장 자체로 교체하며, 모델의 잘못된 인용은 검토 대상으로 남긴다.
                     quote = original
                     raw = deepcopy(raw)
+
+                    # 복구된 인용문만으로 서류 필수 여부를 확정할 수 없으므로
+                    # unknown으로 변경하고 사용자 검토를 요청한다.
+                    normalized = raw.get("normalized_value")
+                    if isinstance(normalized, dict):
+                        normalized["requiredness"] = "unknown"
+
                     reasons_fix = raw.setdefault("review_reasons", [])
                     if "normalization_uncertain" not in reasons_fix:
                         reasons_fix.append("normalization_uncertain")
-                    raw["review_note"] = ((raw.get("review_note") or "") + " 원문과 불일치한 서류 인용을 원문 문장으로 보정함.").strip()
+
+                    raw["review_note"] = (
+                        (raw.get("review_note") or "")
+                        + " 원문과 불일치한 서류 인용을 원문 문장으로 보정했으며, "
+                        "서류 필수 여부는 재확인이 필요함."
+                    ).strip()
 
             if quote is None:
                 # 문단 번호와 후보 번호만 안내한다 (원문 내용은 포함하지 않음).
@@ -1031,15 +1087,34 @@ def normalize_extraction(
                     reason="QUOTE_NOT_IN_SOURCE",
                 )
 
+            # source_value는 반드시 실제 원문에 존재해야 한다.
+            # null이면 인용문으로 대체하고, 원문에 없으면 인용문으로 복구하되
+            # 모델의 오류를 숨기지 않도록 검토 대상으로 남긴다.
+            source_value = raw.get("source_value") or quote
+            source_value_repaired = False
+
+            if isinstance(source_value, str):
+                matched_source = locate_text(paragraph["text"], source_value)
+
+                if matched_source is not None:
+                    source_value = matched_source
+                else:
+                    source_value = quote
+                    source_value_repaired = True
+                    logger.info(
+                        "%s: 원문에 없는 source_value를 인용문으로 복구 "
+                        "(paragraph_index=%d)",
+                        label,
+                        index,
+                    )
+
             reasons = raw.get("review_reasons", [])
 
             if not isinstance(reasons, list):
                 raise OutputValidationError(
-                    f"{label}: review_reasons는 "
-                    "배열이어야 합니다.",
+                    f"{label}: review_reasons는 배열이어야 합니다.",
                     reason="INVALID_STRUCTURE",
                 )
-
 
             reasons = deepcopy(reasons)
 
@@ -1057,31 +1132,43 @@ def normalize_extraction(
 
             if (
                 status == "insufficient_evidence"
-
                 and "evidence_insufficient" not in reasons
             ):
                 reasons.append("evidence_insufficient")
 
-            # 위치 자동 보정은 실제 원문에 근거하지만, 모델의 위치 오류를
-            # 사용자에게 숨기지 않고 검토 대상으로 남긴다.
-            if paragraph_index_corrected and "normalization_uncertain" not in reasons:
+            # 위치 보정이나 source_value 복구는 원문에 근거하지만,
+            # 모델의 오류를 사용자에게 숨기지 않고 검토 대상으로 남긴다.
+            if (
+                (paragraph_index_corrected or source_value_repaired)
+                and "normalization_uncertain" not in reasons
+            ):
                 reasons.append("normalization_uncertain")
 
             review_required = bool(reasons)
             note = raw.get("review_note")
+
+            correction_notes = []
+
             if paragraph_index_corrected:
-                correction_note = "원문 인용 위치가 다른 문단에서 발견되어 문단 번호를 보정함."
+                correction_notes.append(
+                    "원문 인용 위치가 다른 문단에서 발견되어 문단 번호를 보정함."
+                )
+
+            if source_value_repaired:
+                correction_notes.append(
+                    "원문에 없는 source_value를 원문 인용으로 대체함."
+                )
+
+            if correction_notes:
+                extra = " ".join(correction_notes)
                 note = (
-                    f"{note.strip()} {correction_note}"
+                    f"{note.strip()} {extra}"
                     if isinstance(note, str) and note.strip()
-                    else correction_note
+                    else extra
                 )
 
             if review_required:
-                if (
-                    not isinstance(note, str)
-                    or not note.strip()
-                ):
+                if not isinstance(note, str) or not note.strip():
                     raise OutputValidationError(
                         f"{label}: 검토 사유가 있다면 "
                         "review_note를 작성해야 합니다.",
@@ -1138,16 +1225,6 @@ def normalize_extraction(
                     )
 
                 normalized = None
-
-            # source_value가 null이면 인용문으로 대체하고,
-            # 원문에서 찾을 수 있으면 원문 그대로의 문자열로 맞춘다.
-            source_value = raw.get("source_value") or quote
-
-            if isinstance(source_value, str):
-                source_value = (
-                    locate_text(paragraph["text"], source_value)
-                    or source_value
-                )
 
             items.append({
                 "item_id": f"{prefix}-{number:03d}",

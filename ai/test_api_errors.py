@@ -1,20 +1,23 @@
+import os
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
+import httpx2
 from google.genai import errors
 
 from ai import gemini_extractor as extractor
+from ai.extraction_errors import ExecutionTimeoutError, InferenceError
 
 
 class TestGeminiAPIErrors(unittest.TestCase):
 
     def run_with_error(self, simulated_error):
-        """실제 API 호출 없이 오류 상황을 재현한다."""
-
+        """실제 API 호출 없이 오류 상황을 재현하고 변환된 예외를 반환한다."""
         mock_client = MagicMock()
         mock_client.models.generate_content.side_effect = simulated_error
 
         with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
             patch.object(extractor.genai, "Client", return_value=mock_client),
             patch.object(extractor.time, "sleep"),
         ):
@@ -22,62 +25,67 @@ class TestGeminiAPIErrors(unittest.TestCase):
                 extractor.extract_information(
                     document_input={
                         "paragraphs": [
-                            {
-                                "paragraph_index": 0,
-                                "text": "테스트 문서입니다.",
-                            }
+                            {"paragraph_index": 0, "text": "테스트 문서입니다."}
                         ]
                     },
                     system_instruction="API 오류 처리 모의 테스트",
                     example_id="mock_error_test",
                 )
 
-        return str(context.exception), mock_client
+        return context.exception, mock_client
+
+    def assert_error(self, exc, error_class, code, reason):
+        self.assertIsInstance(exc, error_class)
+        self.assertEqual(exc.code, code)
+        self.assertEqual(exc.reason, reason)
+
+    def test_sdk_transport_errors_registered(self):
+        """설치된 SDK의 전송 오류 타입이 처리 대상에 포함되어 있어야 한다."""
+        self.assertTrue(issubclass(httpx2.ReadTimeout, extractor._TIMEOUT_ERRORS))
+        self.assertTrue(issubclass(httpx2.ConnectError, extractor._TRANSPORT_ERRORS))
+        print("PASS: httpx2 전송 오류 타입 등록")
 
     def test_server_error(self):
-        error = errors.ServerError(
-            code=503,
-            response_json={"error": {"message": "Service unavailable"}},
+        exc, client = self.run_with_error(
+            errors.ServerError(
+                code=503,
+                response_json={"error": {"message": "Service unavailable"}},
+            )
         )
-
-        message, client = self.run_with_error(error)
-
-        self.assertIn("3회 시도", message)
-        self.assertEqual(
-            client.models.generate_content.call_count,
-            3,
-        )
-
+        self.assert_error(exc, InferenceError, "INFERENCE_FAILED", "SERVER_ERROR")
+        self.assertEqual(client.models.generate_content.call_count, 3)
         print("PASS: 서버 오류 3회 재시도")
 
     def test_quota_error(self):
-        error = errors.ClientError(
-            code=429,
-            response_json={"error": {"message": "Quota exceeded"}},
+        exc, client = self.run_with_error(
+            errors.ClientError(
+                code=429,
+                response_json={"error": {"message": "Quota exceeded"}},
+            )
         )
-
-        message, client = self.run_with_error(error)
-
-        self.assertIn("사용량 제한(429)", message)
-        self.assertEqual(
-            client.models.generate_content.call_count,
-            1,
-        )
-
+        self.assert_error(exc, InferenceError, "INFERENCE_FAILED", "RATE_LIMITED")
+        self.assertEqual(client.models.generate_content.call_count, 1)
         print("PASS: 사용량 초과 오류 처리")
 
-    def test_timeout_error(self):
-        message, client = self.run_with_error(
-            TimeoutError("Request timed out")
-        )
+    def test_builtin_timeout_error(self):
+        exc, client = self.run_with_error(TimeoutError("Request timed out"))
+        self.assert_error(exc, ExecutionTimeoutError, "EXECUTION_TIMEOUT", "CALL_TIMEOUT")
+        self.assertEqual(client.models.generate_content.call_count, 1)
+        print("PASS: 내장 TimeoutError 처리")
 
-        self.assertIn("시간이 초과", message)
-        self.assertEqual(
-            client.models.generate_content.call_count,
-            1,
-        )
+    def test_httpx2_read_timeout(self):
+        """리뷰 #7: SDK의 전송 타임아웃이 EXECUTION_TIMEOUT으로 변환되어야 한다."""
+        exc, client = self.run_with_error(httpx2.ReadTimeout("Read timed out"))
+        self.assert_error(exc, ExecutionTimeoutError, "EXECUTION_TIMEOUT", "CALL_TIMEOUT")
+        self.assertEqual(client.models.generate_content.call_count, 1)
+        print("PASS: httpx2.ReadTimeout → EXECUTION_TIMEOUT")
 
-        print("PASS: 시간초과 오류 처리")
+    def test_httpx2_connect_error(self):
+        """리뷰 #7: SDK의 연결 오류가 INFERENCE_FAILED로 변환되어야 한다."""
+        exc, client = self.run_with_error(httpx2.ConnectError("Connection failed"))
+        self.assert_error(exc, InferenceError, "INFERENCE_FAILED", "NETWORK_ERROR")
+        self.assertEqual(client.models.generate_content.call_count, 1)
+        print("PASS: httpx2.ConnectError → INFERENCE_FAILED")
 
 
 if __name__ == "__main__":

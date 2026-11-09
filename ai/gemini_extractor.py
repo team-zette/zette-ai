@@ -1,3 +1,4 @@
+import importlib
 import json
 import logging
 import os
@@ -28,12 +29,41 @@ from ai.extraction_validator import (
     validate_grounding,
 )
 
-try:
-    import httpx
 
-    _TIMEOUT_ERRORS = (TimeoutError, httpx.TimeoutException)
-except ImportError:
-    _TIMEOUT_ERRORS = (TimeoutError,)
+# =========================================================
+# 0. 전송 오류 타입
+# =========================================================
+
+def _load_transport_errors():
+    """설치된 HTTP 클라이언트의 전송 오류 타입을 수집한다.
+
+    google-genai 3.x는 httpx2를 사용하며, SDK는 전송 오류를 감싸지 않고
+    그대로 전파한다. 이전 버전 호환을 위해 httpx도 있으면 함께 처리한다.
+    """
+    timeout_types = [TimeoutError]
+    transport_types = []
+
+    for module_name in ("httpx2", "httpx"):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+
+        timeout_type = getattr(module, "TimeoutException", None)
+        transport_type = getattr(module, "TransportError", None)
+
+        if isinstance(timeout_type, type):
+            timeout_types.append(timeout_type)
+
+        if isinstance(transport_type, type):
+            transport_types.append(transport_type)
+
+    return tuple(timeout_types), tuple(transport_types)
+
+
+# ConnectTimeout처럼 타임아웃이면서 전송 오류인 예외가 있으므로
+# except 절에서는 반드시 타임아웃을 먼저 처리한다.
+_TIMEOUT_ERRORS, _TRANSPORT_ERRORS = _load_transport_errors()
 
 
 # =========================================================
@@ -454,10 +484,39 @@ def parse_gemini_json(response_text):
 # 10. 원문 인용 복구
 # =========================================================
 
+REPAIR_REVIEW_REASON = "normalization_uncertain"
+
+
+def _mark_repaired(item, field_label, note):
+    """자동 복구한 항목을 검토 대상으로 표시하고, 기존 설명은 유지한 채 이어 붙인다."""
+    reasons = item.get("review_reasons")
+
+    if reasons is None:
+        reasons = []
+
+    if not isinstance(reasons, list):
+        raise OutputValidationError(
+            f"{field_label}.review_reasons는 배열이어야 합니다.",
+            reason="INVALID_STRUCTURE",
+        )
+
+    if REPAIR_REVIEW_REASON not in reasons:
+        reasons.append(REPAIR_REVIEW_REASON)
+
+    item["review_reasons"] = reasons
+
+    existing = item.get("review_note")
+    item["review_note"] = (
+        f"{existing.strip()} {note}"
+        if isinstance(existing, str) and existing.strip()
+        else note
+    )
+
+
 def repair_document_quotes(intermediate, document_input):
     """
     Gemini의 서류 인용 오탈자를 제한적으로 복구한다.
-    행동 항목의 source_value 복구 시에는 수동 검토 사유를 남긴다.
+    복구한 항목에는 서류·행동 모두 수동 검토 사유를 남긴다.
 
     복구 대상:
     - required_documents 항목
@@ -607,17 +666,17 @@ def repair_document_quotes(intermediate, document_input):
         old_quote = item["evidence_quote"]
         item["evidence_quote"] = paragraph
 
-        # 복구 내역은 원문 내용 없이 기록한다.
-        print(
-            "QUOTE REPAIRED: "
-            f"required_documents[{item_index}] "
-            f"(paragraph_index={index})"
+        # 자동 복구 사실을 숨기지 않고 검토 대상으로 남긴다.
+        _mark_repaired(
+            item,
+            f"required_documents[{item_index}]",
+            "원문과 한 글자 다른 서류 인용을 원문 문단으로 보정했습니다. "
+            "서류명과 제출 조건이 원문과 일치하는지 확인이 필요합니다.",
         )
 
         logging.info(
             "Quote repaired for required_documents[%d], "
-            "paragraph_index=%d, "
-            "old_length=%d, new_length=%d",
+            "paragraph_index=%d, old_length=%d, new_length=%d",
             item_index,
             index,
             len(old_quote),
@@ -668,27 +727,21 @@ def repair_document_quotes(intermediate, document_input):
             continue
 
         # 원문에 없는 요약 표현 대신 원문 인용을 사용한다.
-        # 단, 인용문의 존재만으로 행동의 의미까지 검증할 수는 없으므로
-        # 자동 확정하지 않고 사람의 검토가 필요하도록 표시한다.
         item["source_value"] = quote
-        reasons = item.get("review_reasons", [])
-        if not isinstance(reasons, list):
-            raise OutputValidationError(
-                "required_actions.review_reasons는 배열이어야 합니다.",
-                reason="INVALID_STRUCTURE",
-            )
-        if "normalization_uncertain" not in reasons:
-            reasons.append("normalization_uncertain")
-        item["review_reasons"] = reasons
-        item["review_note"] = (
+
+        # 인용문의 존재만으로 행동의 의미까지 검증할 수는 없으므로
+        # 자동 확정하지 않고 사람의 검토가 필요하도록 표시한다.
+        _mark_repaired(
+            item,
+            f"required_actions[{item_index}]",
             "원문 인용을 기준으로 source_value를 복구했습니다. "
-            "추출된 행동의 의미가 원문과 일치하는지 확인이 필요합니다."
+            "추출된 행동의 의미가 원문과 일치하는지 확인이 필요합니다.",
         )
 
-        print(
-            "SOURCE VALUE REPAIRED: "
-            f"required_actions[{item_index}] "
-            f"(paragraph_index={index})"
+        logging.info(
+            "Source value repaired for required_actions[%d], paragraph_index=%d",
+            item_index,
+            index,
         )
 
     return intermediate
@@ -709,6 +762,11 @@ def _make_client(api_key, timeout_sec):
 
 
 def _map_client_error(exc):
+    """errors.ClientError(4xx)를 계약 오류로 변환한다.
+
+    전송 계층 오류(타임아웃·연결 실패)는 ClientError가 아니므로
+    extract_information_with_metadata의 except 절에서 처리한다.
+    """
     code = getattr(exc, "code", None)
 
     if code == 429:
@@ -762,6 +820,18 @@ def _process_response(response, document_input, example_id):
             "Gemini 응답이 올바른 JSON 형식이 아닙니다.",
             reason="INVALID_JSON",
         ) from exc
+
+    # JSON 최상위 값은 반드시 객체여야 한다.
+    if not isinstance(intermediate, dict):
+        save_debug_response(
+            response_text=response.text,
+            example_id=example_id,
+            error_type="invalid_structure",
+        )
+        raise OutputValidationError(
+            "Gemini 응답의 최상위 값은 JSON 객체여야 합니다.",
+            reason="OUTPUT_VALIDATION_FAILED",
+        )
 
     # 3. 원문 인용 복구 후 최종 JSON 변환 및 검증
     try:
@@ -865,10 +935,20 @@ def extract_information_with_metadata(
                 ),
             )
 
+        # 전송 타임아웃(httpx2.ReadTimeout 등) → EXECUTION_TIMEOUT
+        # ConnectTimeout은 전송 오류이기도 하므로 반드시 먼저 처리한다.
         except _TIMEOUT_ERRORS as exc:
             raise ExecutionTimeoutError(
                 "Gemini API 호출 시간이 초과되었습니다.",
                 reason="CALL_TIMEOUT",
+                retryable=True,
+            ) from exc
+
+        # 연결 실패 등 전송 오류(httpx2.ConnectError 등) → INFERENCE_FAILED
+        except _TRANSPORT_ERRORS as exc:
+            raise InferenceError(
+                "Gemini API 네트워크 연결에 실패했습니다.",
+                reason="NETWORK_ERROR",
                 retryable=True,
             ) from exc
 

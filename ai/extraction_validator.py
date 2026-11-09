@@ -1,8 +1,8 @@
 """Gemini 추출 결과의 원문 근거, 날짜 후보, 필드 간 일관성을 검증한다.
 
-날짜 후보가 제공된 경우에는 기존처럼 후보와 일치해야 한다.
-후보가 아예 없는 경우에는 비교를 건너뛰며, 날짜 자체의 스키마 검증은
-별도의 스키마 검증기가 담당한다.
+날짜는 원문에 실제로 존재하는 날짜 후보와 값·위치가 모두 일치해야 한다.
+후보가 하나도 없으면 날짜를 확정할 근거가 없으므로 검증에 실패한다.
+충돌 날짜는 각 날짜가 같은 모집 차수의 동일한 제출 의무에서 확인되어야 한다.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ai.extraction_errors import ExtractionInputError, OutputValidationError
+from ai.schedule_context import classify_conflict_dates
 from ai.text_utils import contains_text
 
 MIN_QUOTE_LENGTH = 2
@@ -135,17 +136,105 @@ def _normalized_of(candidate: dict) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _grounded_candidates(candidates: list[dict], paragraphs: list[dict]) -> list[tuple]:
+    """원문에 실제로 존재하는 후보만 (문단 번호, 원문, 정규화 값)으로 반환한다."""
+    grounded = []
+
+    for candidate in candidates:
+        location = candidate.get("source_location")
+        text = candidate.get("source_text")
+
+        if (
+            not isinstance(location, dict)
+            or not isinstance(text, str)
+            or not text.strip()
+        ):
+            continue
+
+        index = location.get("paragraph_index")
+
+        if type(index) is not int or not 0 <= index < len(paragraphs):
+            continue
+
+        if not contains_text(paragraphs[index]["text"], text):
+            continue
+
+        grounded.append((index, text, _normalized_of(candidate)))
+
+    return grounded
+
+
+def _date_value_matches(value: dict, candidate_value: dict) -> bool:
+    """기존 비교 규칙: 보존 속성이 같고 유형이 같거나 exact_date→time_unspecified."""
+    if not all(
+        value.get(key) == candidate_value.get(key)
+        for key in PRESERVED_DATE_KEYS
+    ):
+        return False
+
+    return value.get("date_type") == candidate_value.get("date_type") or (
+        candidate_value.get("date_type") == "exact_date"
+        and value.get("date_type") == "time_unspecified"
+    )
+
+
+def _item_paragraph_index(item: dict):
+    location = item.get("source_location")
+    return location.get("paragraph_index") if isinstance(location, dict) else None
+
+
+def _conflict_errors(
+    item_id: str,
+    item: dict,
+    value: dict,
+    paragraphs: list[dict],
+    candidates: list[dict],
+) -> list[str]:
+    """충돌 날짜가 원문 후보로 확인되고 같은 제출 의무에 속하는지 검증한다."""
+    conflict_values = value.get("conflict_values")
+
+    if (
+        not isinstance(conflict_values, list)
+        or len(conflict_values) < 2
+        or any(not isinstance(v, str) for v in conflict_values)
+        or len(set(conflict_values)) < 2
+    ):
+        return [f"{item_id}: 충돌 날짜 값이 올바르지 않습니다."]
+
+    item_index = _item_paragraph_index(item)
+
+    if type(item_index) is not int:
+        return [f"{item_id}: 충돌 날짜의 원문 위치가 없습니다."]
+
+    missing, other_obligation = classify_conflict_dates(
+        paragraphs,
+        candidates,
+        item_index,
+        conflict_values,
+        contains=contains_text,
+    )
+
+    errors = [
+        f"{item_id}: 충돌 날짜 {date}의 원문 근거를 확인할 수 없습니다."
+        for date in missing
+    ]
+    errors += [
+        f"{item_id}: 충돌 날짜 {date}는 같은 모집 차수의 "
+        "동일한 제출 의무에서 확인되지 않습니다."
+        for date in other_obligation
+    ]
+    return errors
+
+
 def _date_candidate_errors(result: dict, document_input: dict) -> list[str]:
     fields = _require_result(result)
-    _require_document(document_input)
+    paragraphs = _require_document(document_input)
     candidates = _require_candidates(document_input)
     errors: list[str] = []
 
-    # 후보가 제공되지 않았다면 비교할 기준이 없다. 날짜의 형식 자체는 스키마에서 검사한다.
-    if not candidates:
-        return errors
-
-    candidate_values = [_normalized_of(candidate) for candidate in candidates]
+    # 후보가 비어 있어도 건너뛰지 않는다. 후보가 없으면 아래에서
+    # 모든 날짜가 근거 없음으로 실패한다. (리뷰 #4)
+    grounded = _grounded_candidates(candidates, paragraphs)
 
     for field, items in fields.items():
         if field not in DATE_FIELDS and field != "required_actions":
@@ -159,34 +248,47 @@ def _date_candidate_errors(result: dict, document_input: dict) -> list[str]:
                 continue
 
             if value.get("date_type") == "conflict":
-                available_dates = {
-                    date_value
-                    for candidate in candidate_values
-                    for key in ("start_iso", "end_iso")
-                    if isinstance((date_value := candidate.get(key)), str)
-                }
-                conflict_values = value.get("conflict_values") or []
-                if (
-                    not isinstance(conflict_values, list)
-                    or any(not isinstance(v, str) for v in conflict_values)
-                    or not set(conflict_values).issubset(available_dates)
-                ):
-                    errors.append(f"{item_id}: 충돌 날짜 후보가 일치하지 않습니다.")
+                errors += _conflict_errors(
+                    item_id, item, value, paragraphs, candidates
+                )
                 continue
 
-            matched = any(
-                all(value.get(key) == candidate.get(key) for key in PRESERVED_DATE_KEYS)
-                and (
-                    value.get("date_type") == candidate.get("date_type")
-                    or (
-                        candidate.get("date_type") == "exact_date"
-                        and value.get("date_type") == "time_unspecified"
-                    )
+            # 날짜 값뿐 아니라 원문 위치도 일치해야 한다.
+            # 실행사항의 due_date는 해당 실행사항의 원문 위치를 기준으로 한다.
+            item_index = _item_paragraph_index(item)
+            quote = item.get("evidence_quote")
+
+            if type(item_index) is not int or not isinstance(quote, str):
+                errors.append(
+                    f"{item_id}: 날짜 항목의 원문 위치나 인용문이 없습니다."
                 )
-                for candidate in candidate_values
+                continue
+
+            same_value = [
+                (index, text)
+                for index, text, candidate_value in grounded
+                if _date_value_matches(value, candidate_value)
+            ]
+
+            if not same_value:
+                errors.append(
+                    f"{item_id}: 날짜 후보와 추출 결과가 일치하지 않습니다."
+                )
+                continue
+
+            # 같은 날짜가 여러 문단에 있어도, 항목이 인용한 문단의 후보만 인정한다.
+            located = any(
+                index == item_index
+                and (contains_text(quote, text) or contains_text(text, quote))
+                for index, text in same_value
             )
-            if not matched:
-                errors.append(f"{item_id}: 날짜 후보와 추출 결과가 일치하지 않습니다.")
+
+            if not located:
+                candidate_indexes = sorted({index for index, _ in same_value})
+                errors.append(
+                    f"{item_id}: 같은 날짜의 후보는 있지만 원문 위치가 다릅니다. "
+                    f"(항목 문단={item_index}, 후보 문단={candidate_indexes})"
+                )
     return errors
 
 
@@ -208,7 +310,7 @@ def validate_source_evidence(result: dict, document_input: dict) -> None:
 
 
 def validate_date_candidates(result: dict, document_input: dict) -> None:
-    """제공된 날짜 후보와 추출 날짜의 일치 여부를 검증한다."""
+    """원문 날짜 후보와 추출 날짜의 값·위치 일치 여부를 검증한다."""
     _raise_if_errors(
         "날짜 후보 검증 실패:",
         _date_candidate_errors(result, document_input),
@@ -280,11 +382,74 @@ def validate_cross_field_consistency(result: dict) -> None:
                 errors.append(
                     f"{action_id}: 존재하지 않거나 참조할 수 없는 ID {dependency_id!r}"
                 )
-        if normalized.get("due_date") is not None and not deadline_ids:
-            errors.append(
-                f"{action_id}: due_date가 존재하지만 "
-                "참조 가능한 final_deadlines 항목이 없습니다."
-            )
+
+        due_date = normalized.get("due_date")
+
+        if due_date is not None:
+            linked_deadlines = [
+                deadline
+                for deadline in deadlines
+                if deadline.get("item_id") in dependencies
+                and deadline.get("item_id") in deadline_ids
+            ]
+
+            if not linked_deadlines:
+                errors.append(
+                    f"{action_id}: due_date가 존재하지만 "
+                    "dependency_item_ids에 연결된 마감일이 없습니다."
+                )
+            elif isinstance(due_date, dict):
+                # 실제로 연결된 마감일의 날짜와 비교한다.
+                def date_matches(deadline):
+                    deadline_date = deadline.get("normalized_value")
+
+                    if not isinstance(deadline_date, dict):
+                        return False
+
+                    # 충돌 날짜는 후보 집합을 비교한다.
+                    if due_date.get("date_type") == "conflict":
+                        return (
+                            deadline_date.get("date_type") == "conflict"
+                            and set(due_date.get("conflict_values") or [])
+                            == set(deadline_date.get("conflict_values") or [])
+                        )
+
+                    # 일반 날짜와 상대기한의 공통 속성을 비교한다.
+                    common_keys = (
+                        "date_type",
+                        "start_iso",
+                        "end_iso",
+                        "timezone",
+                        "precision",
+                    )
+
+                    if not all(
+                        due_date.get(key) == deadline_date.get(key)
+                        for key in common_keys
+                    ):
+                        return False
+
+                    # 상대기한은 기준 사건과 기간 정보도 일치해야 한다.
+                    if due_date.get("date_type") == "relative_deadline":
+                        relative_keys = (
+                            "relative_to_event",
+                            "offset_value",
+                            "offset_unit",
+                            "boundary",
+                        )
+
+                        return all(
+                            due_date.get(key) == deadline_date.get(key)
+                            for key in relative_keys
+                        )
+
+                    return True
+
+                if not any(date_matches(d) for d in linked_deadlines):
+                    errors.append(
+                        f"{action_id}: due_date가 연결된 "
+                        "final_deadlines의 날짜와 일치하지 않습니다."
+                    )
 
     _raise_if_errors(
         "필드 간 일관성 검증 실패:", errors, "CROSS_FIELD_INCONSISTENT"
