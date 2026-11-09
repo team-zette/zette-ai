@@ -1399,7 +1399,82 @@ def test_all_of_documents_not_flagged():
     result = normalize_extraction(intermediate, document_input)
     validate_grounding(result, document_input)
     print("PASS: 모두 제출하는 서류는 대체 관계로 보지 않음")
+def test_due_date_without_dependency_rejected():
+    """리뷰 #5: dependency_item_ids=[]인데 due_date가 있으면 실패한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
 
+    date_value = {
+        "date_type": "exact_date",
+        "start_iso": "2027-03-10",
+        "end_iso": "2027-03-10",
+        "timezone": None,
+        "precision": "date",
+    }
+
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["final_deadlines"] = [{
+        "item_id": "DL-001",
+        "item_status": "present",
+        "normalized_value": dict(date_value),
+    }]
+    result["fields"]["required_actions"] = [{
+        "item_id": "ACT-001",
+        "item_status": "present",
+        "normalized_value": {
+            "due_date": dict(date_value),   # 날짜는 같지만
+            "dependency_item_ids": [],       # 연결 근거가 없음
+        },
+    }]
+
+    try:
+        validate_cross_field_consistency(result)
+    except OutputValidationError as exc:
+        assert exc.reason == "CROSS_FIELD_INCONSISTENT"
+        print("PASS: 연결 없는 due_date 거부")
+    else:
+        raise AssertionError("dependency_item_ids=[]인 due_date가 통과했습니다.")
+
+
+def test_due_date_from_other_paragraph_rejected():
+    """리뷰 #5: 다른 문단의 마감일을 실행사항의 due_date로 가져오면 실패한다."""
+    deadline_text = "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다."
+    action_text = "선정자는 참여 의사를 확인해야 합니다."
+
+    document_input = _doc(
+        [deadline_text, action_text],
+        [_candidate(0, "2027년 5월 10일 17:00", ISO_1)],
+    )
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_actions"] = [{
+        "item_status": "present",
+        "paragraph_index": 1,
+        "evidence_quote": action_text,
+        "source_value": action_text,
+        "normalized_value": {
+            "action": "참여 의사 확인",
+            "timing_relation": "unknown",
+            # 0번 문단의 마감일을 1번 문단의 행동에 붙인 경우
+            "due_date": {
+                "date_type": "exact_datetime",
+                "start_iso": ISO_1,
+                "end_iso": ISO_1,
+                "timezone": "Asia/Seoul",
+                "precision": "minute",
+            },
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    try:
+        normalize_extraction(intermediate, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "UNVERIFIED_DATE_CANDIDATE"
+        print("PASS: 다른 문단의 마감일을 due_date로 사용하면 거부")
+    else:
+        raise AssertionError("다른 문단의 마감일이 due_date로 허용되었습니다.")
+    
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
@@ -1427,3 +1502,6 @@ if __name__ == "__main__":
     test_alternative_documents_without_group_rejected()
     test_alternative_documents_with_group_pass()
     test_all_of_documents_not_flagged()
+    test_due_date_without_dependency_rejected()
+    test_due_date_from_other_paragraph_rejected()
+    

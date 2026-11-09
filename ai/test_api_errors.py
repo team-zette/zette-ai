@@ -7,7 +7,7 @@ from google.genai import errors
 
 from ai import gemini_extractor as extractor
 from ai.extraction_errors import ExecutionTimeoutError, InferenceError
-
+from ai.extraction_errors import ExecutionTimeoutError, InferenceError, OutputValidationError
 
 class TestGeminiAPIErrors(unittest.TestCase):
 
@@ -86,7 +86,37 @@ class TestGeminiAPIErrors(unittest.TestCase):
         self.assert_error(exc, InferenceError, "INFERENCE_FAILED", "NETWORK_ERROR")
         self.assertEqual(client.models.generate_content.call_count, 1)
         print("PASS: httpx2.ConnectError → INFERENCE_FAILED")
+class TestNonObjectResponse(unittest.TestCase):
+    """리뷰 #6: 최상위 값이 객체가 아닌 JSON 응답은 OUTPUT_VALIDATION_FAILED로 처리한다."""
 
+    def assert_rejected(self, response_text):
+        response = MagicMock()
+        response.text = response_text
+
+        # 디버그 파일 저장은 이 테스트의 관심사가 아니므로 막는다.
+        with patch.object(extractor, "save_debug_response"):
+            with self.assertRaises(OutputValidationError) as context:
+                extractor._process_response(
+                    response,
+                    document_input={"document_complete": True, "paragraphs": []},
+                    example_id="non_object_test",
+                )
+
+        exc = context.exception
+        self.assertEqual(exc.code, "OUTPUT_VALIDATION_FAILED")
+        self.assertEqual(exc.reason, "OUTPUT_VALIDATION_FAILED")
+
+    def test_empty_array_response(self):
+        self.assert_rejected("[]")
+        print("PASS: [] 응답 → OUTPUT_VALIDATION_FAILED")
+
+    def test_null_response(self):
+        self.assert_rejected("null")
+        print("PASS: null 응답 → OUTPUT_VALIDATION_FAILED")
+
+    def test_scalar_response(self):
+        self.assert_rejected('"승인 완료"')
+        print("PASS: 문자열 응답 → OUTPUT_VALIDATION_FAILED")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
