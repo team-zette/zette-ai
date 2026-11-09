@@ -79,6 +79,9 @@ required_actions:
 - 원문에 없는 날짜, 서류, 행동, 자격 조건을 생성하지 않는다.
 - 자격 조건의 예외·부정·AND/OR 관계를 보존한다.
 - 신청 기간, 활동 기간, 발표일, 제출 마감일을 구분한다.
+- final_deadlines에는 신청자가 무언가를 제출하거나 해야 하는
+  마감만 넣는다. 선정 결과 발표일, 행사일, 활동 시작일처럼
+  신청자의 행동 기한이 아닌 날짜는 final_deadlines에 넣지 않는다.
 - 서류의 필수·조건부·선택 여부와 대체 관계를 보존한다.
 - 신청 방법의 채널, URL, 제한 조건을 구분한다.
 - 동일 대상의 상충 기한은 임의로 하나를 선택하지 않는다.
@@ -98,13 +101,39 @@ required_actions:
   상대기한 수치를 수정하거나 새로 만들지 않는다.
 - 연도, 시각, 시간대, 날짜 경계(00:00, 23:59 등)를
   임의로 채우지 않는다.
+- 0000, 9999 같은 자리표시 연도나 임의의 날짜로
+  빠진 값을 채우지 않는다. 그런 값은 검증에서 거부된다.
+- date_candidates가 비어 있거나, 해당 문단에 맞는 후보가 없으면
+  그 날짜는 정규화하지 않는다.
 - 원문에 날짜 표현은 있지만 맞는 후보가 없거나
   후보가 원문과 다르면 다음과 같이 처리한다.
   item_status=insufficient_evidence, normalized_value=null,
   review_reasons에 evidence_insufficient와 normalization_uncertain,
   review_note에 날짜 후보 보완이 필요하다는 설명.
-- 연도가 없고 다른 근거로도 확정할 수 없는 날짜도 위와 같이 처리한다.
+- 연도가 없고 다른 근거로도 확정할 수 없는 날짜도
+  insufficient_evidence로 처리한다.
+  review_reasons에는 evidence_insufficient와 date_incomplete를 넣는다.
 - 원문에 날짜가 있는데 빈 배열로 숨기거나 직접 정규화하지 않는다.
+
+연도 없는 마감 예시:
+"신청자는 6월 15일까지 참여 의사를 확인해야 합니다."
+(date_candidates가 비어 있음)
+
+final_deadlines:
+{
+  "item_status": "insufficient_evidence",
+  "paragraph_index": (해당 문단),
+  "evidence_quote": "6월 15일까지",
+  "source_value": "6월 15일까지",
+  "normalized_value": null,
+  "review_reasons": ["evidence_insufficient", "date_incomplete"],
+  "review_note": "연도가 없어 마감일을 확정할 수 없습니다."
+}
+
+required_actions:
+  item_status="present", action="참여 의사 확인", due_date=null,
+  review_reasons에 evidence_insufficient와 date_incomplete,
+  review_note에 기한의 연도가 없어 확정할 수 없다는 설명
 
 [4-2. 날짜 유형별 규칙]
 
@@ -170,10 +199,42 @@ required_actions:
   이유만으로 앞의 날짜를 버리지 않는다.
   충돌 근거가 서로 다른 문단에 있으면 문단마다 별도 항목으로
   각자의 인용을 보존하고, 같은 conflict_values를 기록한다.
+  conflict_values를 생략하지 않는다.
   review_note에는 상대 근거가 있는 위치를 원문 표현으로 설명한다.
   item_id는 Python이 생성하므로 review_note에 ID를 쓰지 않는다.
 
+  충돌 예시:
+  문단 2 "본문: 신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다."
+  문단 4 "일정 안내: 신청자는 2027년 5월 11일 18:00까지 신청서를 제출해야 합니다."
+
+  final_deadlines 항목 1 (문단 2):
+  {
+    "item_status": "present",
+    "paragraph_index": 2,
+    "evidence_quote": "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다.",
+    "source_value": "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다.",
+    "normalized_value": {
+      "date_type": "conflict",
+      "start_iso": null,
+      "end_iso": null,
+      "precision": "minute",
+      "conflict_values": [
+        "2027-05-10T17:00:00+09:00",
+        "2027-05-11T18:00:00+09:00"
+      ]
+    },
+    "review_reasons": ["conflicting_source"],
+    "review_note": "일정 안내 문단의 마감(5월 11일 18:00)과 상충합니다."
+  }
+
+  final_deadlines 항목 2 (문단 4)도 같은 conflict_values를 쓰고,
+  review_note에는 본문 문단의 마감(5월 10일 17:00)과 상충한다고 쓴다.
+  conflict_values의 값은 날짜 후보의 ISO 값을 그대로 쓴다.
+
 - relative_deadline
+  "선정 통보 후 5일 이내에 ~해야 합니다"처럼 행동의 기한이
+  기준 사건에 따라 정해지면 final_deadlines에 relative_deadline
+  항목을 만든다. 상대기한이라는 이유로 마감 추출을 생략하지 않는다.
   후보의 relative_to_event, offset_value, offset_unit,
   boundary를 보존한다. start_iso=null, end_iso=null.
   기준 사건의 실제 날짜나 영업일 계산 결과를 추측하지 않는다.
@@ -208,7 +269,8 @@ required_actions:
   그 실행사항에도 해당 필수 검토 사유와 review_note를 작성한다.
 - 행동 자체는 확실하지만 기한 후보가 없으면 행동은 present로 두고
   due_date=null로 한다. review_reasons에 evidence_insufficient와
-  normalization_uncertain을 넣고 review_note에 기한이 확정되지
+  원인에 맞는 사유(연도 없음은 date_incomplete, 후보 불일치는
+  normalization_uncertain)를 넣고 review_note에 기한이 확정되지
   않았다고 쓴다.
 - 연결된 final_deadlines와 다른 날짜를 생성하지 않는다.
 
@@ -332,6 +394,10 @@ application_methods.channel 허용값:
 online, visit, mail, email, fax, mobile_app, other, unknown
 
 URL은 channel에 합치지 않고 endpoint에 별도로 기록한다.
+원문에 URL이 있으면 endpoint를 null로 두지 않는다.
+
+예시: "신청자는 https://example.org/apply 에서 온라인으로 신청합니다."
+  channel="online", endpoint="https://example.org/apply", actor="신청자"
 
 required_actions.timing_relation 허용값:
 before_application, during_application,
@@ -369,6 +435,7 @@ recurring, conditional, unknown
 2. 모든 항목이 지정된 구조와 허용값을 따르는가?
 3. evidence_quote가 실제 문단에 존재하고 의미를 뒷받침하는가?
 4. 불확실한 날짜·행동·서류를 임의로 확정하지 않았는가?
+   자리표시 연도(0000 등)를 쓰지 않았는가?
 5. time_unspecified, ambiguous, conflict 항목과 그런 due_date를
    가진 실행사항에 검토 사유와 review_note를 작성했는가?
 6. 대체 관계 서류를 세트·번들·절로 묶었고,

@@ -763,12 +763,19 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
         return result
 
     def verified(item):
+        """항목 문단의 날짜 후보 중 항목 날짜와 일치하는 ISO 값을 반환한다."""
         index = item.get("paragraph_index")
         if type(index) is not int or not 0 <= index < len(paragraphs):
             return None
         paragraph = paragraphs[index].get("text", "")
         if not isinstance(paragraph, str):
             return None
+        raw = item.get("normalized_value", {})
+        if not isinstance(raw, dict):
+            return None
+
+        # 이 문단에 실제로 존재하는 단일 시점 날짜 후보
+        paragraph_isos = []
         for candidate in candidates:
             if not isinstance(candidate, dict):
                 continue
@@ -782,17 +789,23 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
             iso = cv.get("start_iso")
             if cv.get("date_type") not in ("exact_datetime", "exact_date") or not isinstance(iso, str):
                 continue
-            raw = item.get("normalized_value", {})
-            if not isinstance(raw, dict):
-                continue
-            if raw.get("date_type") == "conflict":
-                allowed = raw.get("conflict_values") or [raw.get("start_iso"), raw.get("end_iso")]
-                if iso not in allowed:
-                    continue
-            elif raw.get("start_iso") != iso:
-                continue
-            return iso
-        return None
+            paragraph_isos.append(iso)
+        paragraph_isos = list(dict.fromkeys(paragraph_isos))
+
+        if raw.get("date_type") == "conflict":
+            listed = raw.get("conflict_values") or [
+                value for value in (raw.get("start_iso"), raw.get("end_iso")) if value
+            ]
+            if listed:
+                matches = [iso for iso in paragraph_isos if iso in listed]
+                return matches[0] if matches else None
+            # 모델이 충돌로 판단했지만 날짜 목록을 비워 둔 경우,
+            # 이 문단의 날짜 후보가 하나뿐일 때만 그 값을 사용한다.
+            # 같은 제출 의무에 서로 다른 날짜가 2개 이상 모여야 충돌로 확정된다.
+            return paragraph_isos[0] if len(paragraph_isos) == 1 else None
+
+        start = raw.get("start_iso")
+        return start if start in paragraph_isos else None
 
     for field in ("periods", "final_deadlines"):
         items = fields.get(field, [])

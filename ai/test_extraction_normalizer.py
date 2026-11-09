@@ -1474,7 +1474,63 @@ def test_due_date_from_other_paragraph_rejected():
         print("PASS: 다른 문단의 마감일을 due_date로 사용하면 거부")
     else:
         raise AssertionError("다른 문단의 마감일이 due_date로 허용되었습니다.")
-    
+
+def test_conflict_without_values_recovered_from_candidates():
+    """실제 응답 재현: conflict_values를 생략한 충돌을 같은 의무의 후보로 복구한다."""
+    from ai.extraction_validator import validate_date_candidates
+
+    document_input = _doc(
+        [CONFLICT_A, CONFLICT_B],
+        [
+            _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+            _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+        ],
+    )
+
+    def conflict_item(index, quote):
+        return {
+            "item_status": "present",
+            "paragraph_index": index,
+            "evidence_quote": quote,
+            "source_value": quote,
+            "normalized_value": {          # conflict_values 없음
+                "date_type": "conflict",
+                "start_iso": None,
+                "end_iso": None,
+                "precision": "minute",
+            },
+            "review_reasons": ["conflicting_source"],
+            "review_note": "다른 문단의 마감일과 상충합니다.",
+        }
+
+    quote_a = CONFLICT_A.split(": ", 1)[1]
+    quote_b = CONFLICT_B.split(": ", 1)[1]
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [
+        conflict_item(0, quote_a),
+        conflict_item(1, quote_b),
+    ]
+
+    result = normalize_extraction(intermediate, document_input)
+    for deadline in result["fields"]["final_deadlines"]:
+        assert deadline["normalized_value"]["conflict_values"] == [ISO_1, ISO_2]
+    validate_date_candidates(result, document_input)
+    print("PASS: conflict_values를 생략한 충돌을 후보로 복구")
+
+    # 짝이 없는 충돌은 복구하지 않고 거부한다.
+    single = {"fields": {field: [] for field in FIELDS}}
+    single["fields"]["final_deadlines"] = [conflict_item(0, quote_a)]
+
+    try:
+        normalize_extraction(single, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "UNVERIFIED_DATE_CONFLICT"
+        print("PASS: 짝이 없는 충돌은 복구하지 않음")
+    else:
+        raise AssertionError("상대 날짜가 없는 충돌을 허용했습니다.")
+
+
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
@@ -1504,4 +1560,5 @@ if __name__ == "__main__":
     test_all_of_documents_not_flagged()
     test_due_date_without_dependency_rejected()
     test_due_date_from_other_paragraph_rejected()
+    test_conflict_without_values_recovered_from_candidates()
     
