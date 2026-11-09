@@ -1529,7 +1529,65 @@ def test_conflict_without_values_recovered_from_candidates():
         print("PASS: 짝이 없는 충돌은 복구하지 않음")
     else:
         raise AssertionError("상대 날짜가 없는 충돌을 허용했습니다.")
+def test_model_dependency_ids_replaced_by_python():
+    """리뷰 #11: 모델이 넣은 잘못된 dependency_item_ids는 버리고 Python이 다시 연결한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
 
+    text_0 = "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다."
+    text_1 = "선정 결과 확인은 2027년 5월 11일 18:00까지 해야 합니다."
+    document_input = _doc(
+        [text_0, text_1],
+        [
+            _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+            _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+        ],
+    )
+
+    def deadline(index, text, iso):
+        return {
+            "item_status": "present",
+            "paragraph_index": index,
+            "evidence_quote": text,
+            "source_value": text,
+            "normalized_value": {
+                "date_type": "exact_datetime",
+                "start_iso": iso,
+                "end_iso": iso,
+                "timezone": "Asia/Seoul",
+                "precision": "minute",
+            },
+            "review_reasons": [],
+            "review_note": None,
+        }
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [
+        deadline(0, text_0, ISO_1),
+        deadline(1, text_1, ISO_2),
+    ]
+    intermediate["fields"]["required_actions"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "evidence_quote": text_0,
+        "source_value": text_0,
+        "normalized_value": {
+            "action": "신청서 제출",
+            "timing_relation": "unknown",
+            # 관련 없는 DL-002와 존재하지 않는 DL-999를 모델이 넣은 경우
+            "dependency_item_ids": ["DL-002", "DL-999"],
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    result = normalize_extraction(intermediate, document_input)
+    dependencies = (
+        result["fields"]["required_actions"][0]["normalized_value"]["dependency_item_ids"]
+    )
+
+    assert dependencies == ["DL-001"], dependencies
+    validate_cross_field_consistency(result)
+    print("PASS: 모델의 잘못된 dependency ID를 버리고 원문 근거로 다시 연결")
 
 if __name__ == "__main__":
     main()
@@ -1561,4 +1619,4 @@ if __name__ == "__main__":
     test_due_date_without_dependency_rejected()
     test_due_date_from_other_paragraph_rejected()
     test_conflict_without_values_recovered_from_candidates()
-    
+    test_model_dependency_ids_replaced_by_python()
