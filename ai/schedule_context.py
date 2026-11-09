@@ -2,6 +2,10 @@
 
 normalizer(충돌 생성·검증)와 validator(최종 검증)가 반드시 같은 기준을
 쓰도록 한 곳에 둔다. 기준을 바꿀 때는 이 파일만 수정한다.
+
+같은 제출 의무의 키는 (섹션, 모집 차수, 날짜를 지운 문장)이다.
+- 섹션이 없는 문서(None)는 섹션으로 구분하지 않는다.
+- 모집 차수는 문단 앞머리 → 앞쪽 제목 문단 → 섹션 이름 순으로 찾는다.
 """
 
 from __future__ import annotations
@@ -11,6 +15,12 @@ from typing import Callable, Iterable
 
 # '1차 모집', '[2차 모집]', '3차 접수' 등 단독 제목 문단
 ROUND_HEADING = re.compile(r"\s*\[?\s*(\d+)\s*차\s*(?:모집|접수|신청)\s*\]?\s*")
+
+# '1차 모집: 신청자는 ...'처럼 문장 앞에 붙은 모집 차수
+ROUND_PREFIX = re.compile(r"\s*\[?\s*(\d+)\s*차\s*(?:모집|접수|신청)\s*\]?\s*[:：\-]")
+
+# 섹션 이름 안의 모집 차수 ('2차 모집 안내' 등)
+ROUND_IN_TEXT = re.compile(r"(\d+)\s*차\s*(?:모집|접수|신청)")
 
 # 같은 제출 의무인지 비교할 때 날짜 부분은 무시한다.
 DATE_PATTERN = re.compile(
@@ -27,31 +37,76 @@ def _default_contains(text: str, part: str) -> bool:
     return part in text
 
 
-def _paragraph_text(paragraphs: list, index) -> str | None:
+def _paragraph(paragraphs: list, index) -> dict | None:
     if type(index) is not int or not 0 <= index < len(paragraphs):
         return None
 
     paragraph = paragraphs[index]
+    return paragraph if isinstance(paragraph, dict) else None
 
-    if not isinstance(paragraph, dict):
+
+def _paragraph_text(paragraphs: list, index) -> str | None:
+    paragraph = _paragraph(paragraphs, index)
+
+    if paragraph is None:
         return None
 
     text = paragraph.get("text")
     return text if isinstance(text, str) else None
 
 
-def recruitment_round(paragraphs: list, index) -> str | None:
-    """문단 위치에서 가장 가까운 앞쪽 모집 차수 제목을 찾는다. 없으면 None."""
-    if _paragraph_text(paragraphs, index) is None:
+def paragraph_section(paragraphs: list, index) -> str | None:
+    """문단의 source_location.section. 비어 있으면 None."""
+    paragraph = _paragraph(paragraphs, index)
+
+    if paragraph is None:
         return None
 
-    for i in range(index, -1, -1):
-        text = _paragraph_text(paragraphs, i)
+    location = paragraph.get("source_location")
 
-        if text is None:
+    if not isinstance(location, dict):
+        return None
+
+    section = location.get("section")
+
+    if isinstance(section, str) and section.strip():
+        return re.sub(r"\s+", " ", section.strip())
+
+    return None
+
+
+def recruitment_round(paragraphs: list, index) -> str | None:
+    """문단의 모집 차수를 찾는다. 없으면 None.
+
+    1. 문단이 '1차 모집:'처럼 차수로 시작하면 그 차수
+    2. 문단 위치에서 가장 가까운 앞쪽 단독 제목 문단의 차수
+    3. 섹션 이름에 포함된 차수
+    """
+    text = _paragraph_text(paragraphs, index)
+
+    if text is None:
+        return None
+
+    match = ROUND_PREFIX.match(text)
+
+    if match:
+        return match.group(1)
+
+    for i in range(index, -1, -1):
+        heading = _paragraph_text(paragraphs, i)
+
+        if heading is None:
             continue
 
-        match = ROUND_HEADING.fullmatch(text)
+        match = ROUND_HEADING.fullmatch(heading)
+
+        if match:
+            return match.group(1)
+
+    section = paragraph_section(paragraphs, index)
+
+    if section:
+        match = ROUND_IN_TEXT.search(section)
 
         if match:
             return match.group(1)
@@ -60,7 +115,7 @@ def recruitment_round(paragraphs: list, index) -> str | None:
 
 
 def obligation_key(paragraphs: list, index) -> tuple | None:
-    """(모집 차수, 날짜를 지운 문장)을 같은 제출 의무의 식별 키로 사용한다."""
+    """(섹션, 모집 차수, 날짜를 지운 문장)을 같은 제출 의무의 식별 키로 사용한다."""
     text = _paragraph_text(paragraphs, index)
 
     if text is None:
@@ -69,7 +124,11 @@ def obligation_key(paragraphs: list, index) -> tuple | None:
     line = LABEL_PREFIX.sub("", text)
     line = DATE_PATTERN.sub("<DATE>", line)
 
-    return (recruitment_round(paragraphs, index), re.sub(r"\s+", "", line))
+    return (
+        paragraph_section(paragraphs, index),
+        recruitment_round(paragraphs, index),
+        re.sub(r"\s+", "", line),
+    )
 
 
 def grounded_date_paragraphs(
@@ -123,7 +182,7 @@ def classify_conflict_dates(
 ) -> tuple[list[str], list[str]]:
     """충돌 날짜를 검사해 (원문 근거 없음, 다른 제출 의무) 목록을 반환한다.
 
-    각 날짜는 충돌 항목과 같은 모집 차수·같은 제출 의무를 가진 문단의
+    각 날짜는 충돌 항목과 같은 섹션·모집 차수·제출 의무를 가진 문단의
     날짜 후보로 확인되어야 한다. 두 목록이 모두 비어 있어야 유효한 충돌이다.
     """
     values = list(values)

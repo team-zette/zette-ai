@@ -989,6 +989,230 @@ def test_normalizer_explicit_conflict_other_obligation_rejected():
         print("PASS: normalizer: 다른 제출 의무의 명시적 충돌 거부")
     else:
         raise AssertionError("다른 제출 의무의 날짜를 충돌로 허용했습니다.")
+
+    SAME_SENTENCE_1 = "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다."
+SAME_SENTENCE_2 = "신청자는 2027년 5월 11일 18:00까지 신청서를 제출해야 합니다."
+
+
+def _deadline_intermediate(pairs):
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    for index, text, iso in pairs:
+        intermediate["fields"]["final_deadlines"].append({
+            "item_status": "present",
+            "paragraph_index": index,
+            "evidence_quote": text,
+            "source_value": text,
+            "normalized_value": {
+                "date_type": "exact_datetime",
+                "start_iso": iso,
+                "end_iso": iso,
+                "timezone": "Asia/Seoul",
+                "precision": "minute",
+            },
+            "review_reasons": [],
+            "review_note": None,
+        })
+    return intermediate
+
+
+def _date_types(result):
+    return [
+        item["normalized_value"]["date_type"]
+        for item in result["fields"]["final_deadlines"]
+    ]
+
+
+def test_different_sections_not_conflict():
+    """리뷰 #1: 문장이 같아도 섹션이 다르면 충돌로 묶지 않는다."""
+    candidates = [
+        _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+        _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+    ]
+    document_input = _doc([SAME_SENTENCE_1, SAME_SENTENCE_2], candidates)
+    document_input["paragraphs"][0]["source_location"]["section"] = "일반전형"
+    document_input["paragraphs"][1]["source_location"]["section"] = "특별전형"
+
+    result = normalize_extraction(
+        _deadline_intermediate([
+            (0, SAME_SENTENCE_1, ISO_1),
+            (1, SAME_SENTENCE_2, ISO_2),
+        ]),
+        document_input,
+    )
+    assert "conflict" not in _date_types(result)
+    print("PASS: 섹션이 다른 마감일은 충돌로 묶지 않음")
+
+    _expect_date_mismatch(
+        _conflict_result(0, SAME_SENTENCE_1, [ISO_1, ISO_2]),
+        document_input,
+        "validator: 섹션이 다른 날짜의 명시적 충돌 거부",
+    )
+
+    # 섹션이 같으면 기존처럼 충돌로 묶는다.
+    for paragraph in document_input["paragraphs"]:
+        paragraph["source_location"]["section"] = "접수 안내"
+
+    result = normalize_extraction(
+        _deadline_intermediate([
+            (0, SAME_SENTENCE_1, ISO_1),
+            (1, SAME_SENTENCE_2, ISO_2),
+        ]),
+        document_input,
+    )
+    assert _date_types(result) == ["conflict", "conflict"]
+    print("PASS: 같은 섹션의 상충 마감일은 충돌로 묶음")
+
+
+def test_inline_recruitment_round_not_conflict():
+    """'1차 모집: ...'처럼 문장 앞에 붙은 모집 차수도 구분한다."""
+    first = "1차 모집: " + SAME_SENTENCE_1
+    second = "2차 모집: " + SAME_SENTENCE_2
+    document_input = _doc(
+        [first, second],
+        [
+            _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+            _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+        ],
+    )
+
+    result = normalize_extraction(
+        _deadline_intermediate([(0, first, ISO_1), (1, second, ISO_2)]),
+        document_input,
+    )
+    assert "conflict" not in _date_types(result)
+    print("PASS: 문장 앞 모집 차수가 다른 마감일 분리")
+
+    _expect_date_mismatch(
+        _conflict_result(0, first, [ISO_1, ISO_2]),
+        document_input,
+        "validator: 문장 앞 모집 차수가 다른 충돌 거부",
+    )
+
+
+def test_recruitment_round_from_section_name():
+    """섹션 이름에 포함된 모집 차수를 인식한다."""
+    from ai.schedule_context import recruitment_round
+
+    document_input = _doc([SAME_SENTENCE_1, SAME_SENTENCE_2], [])
+    document_input["paragraphs"][0]["source_location"]["section"] = "1차 모집 안내"
+    document_input["paragraphs"][1]["source_location"]["section"] = "2차 모집 안내"
+
+    paragraphs = document_input["paragraphs"]
+    assert recruitment_round(paragraphs, 0) == "1"
+    assert recruitment_round(paragraphs, 1) == "2"
+    print("PASS: 섹션 이름의 모집 차수 인식")
+SAME_SENTENCE_1 = "신청자는 2027년 5월 10일 17:00까지 신청서를 제출해야 합니다."
+SAME_SENTENCE_2 = "신청자는 2027년 5월 11일 18:00까지 신청서를 제출해야 합니다."
+
+
+def _deadline_intermediate(pairs):
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    for index, text, iso in pairs:
+        intermediate["fields"]["final_deadlines"].append({
+            "item_status": "present",
+            "paragraph_index": index,
+            "evidence_quote": text,
+            "source_value": text,
+            "normalized_value": {
+                "date_type": "exact_datetime",
+                "start_iso": iso,
+                "end_iso": iso,
+                "timezone": "Asia/Seoul",
+                "precision": "minute",
+            },
+            "review_reasons": [],
+            "review_note": None,
+        })
+    return intermediate
+
+
+def _date_types(result):
+    return [
+        item["normalized_value"]["date_type"]
+        for item in result["fields"]["final_deadlines"]
+    ]
+
+
+def test_different_sections_not_conflict():
+    """리뷰 #1: 문장이 같아도 섹션이 다르면 충돌로 묶지 않는다."""
+    candidates = [
+        _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+        _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+    ]
+    document_input = _doc([SAME_SENTENCE_1, SAME_SENTENCE_2], candidates)
+    document_input["paragraphs"][0]["source_location"]["section"] = "일반전형"
+    document_input["paragraphs"][1]["source_location"]["section"] = "특별전형"
+
+    result = normalize_extraction(
+        _deadline_intermediate([
+            (0, SAME_SENTENCE_1, ISO_1),
+            (1, SAME_SENTENCE_2, ISO_2),
+        ]),
+        document_input,
+    )
+    assert "conflict" not in _date_types(result)
+    print("PASS: 섹션이 다른 마감일은 충돌로 묶지 않음")
+
+    _expect_date_mismatch(
+        _conflict_result(0, SAME_SENTENCE_1, [ISO_1, ISO_2]),
+        document_input,
+        "validator: 섹션이 다른 날짜의 명시적 충돌 거부",
+    )
+
+    # 섹션이 같으면 기존처럼 충돌로 묶는다.
+    for paragraph in document_input["paragraphs"]:
+        paragraph["source_location"]["section"] = "접수 안내"
+
+    result = normalize_extraction(
+        _deadline_intermediate([
+            (0, SAME_SENTENCE_1, ISO_1),
+            (1, SAME_SENTENCE_2, ISO_2),
+        ]),
+        document_input,
+    )
+    assert _date_types(result) == ["conflict", "conflict"]
+    print("PASS: 같은 섹션의 상충 마감일은 충돌로 묶음")
+
+
+def test_inline_recruitment_round_not_conflict():
+    """'1차 모집: ...'처럼 문장 앞에 붙은 모집 차수도 구분한다."""
+    first = "1차 모집: " + SAME_SENTENCE_1
+    second = "2차 모집: " + SAME_SENTENCE_2
+    document_input = _doc(
+        [first, second],
+        [
+            _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+            _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+        ],
+    )
+
+    result = normalize_extraction(
+        _deadline_intermediate([(0, first, ISO_1), (1, second, ISO_2)]),
+        document_input,
+    )
+    assert "conflict" not in _date_types(result)
+    print("PASS: 문장 앞 모집 차수가 다른 마감일 분리")
+
+    _expect_date_mismatch(
+        _conflict_result(0, first, [ISO_1, ISO_2]),
+        document_input,
+        "validator: 문장 앞 모집 차수가 다른 충돌 거부",
+    )
+
+
+def test_recruitment_round_from_section_name():
+    """섹션 이름에 포함된 모집 차수를 인식한다."""
+    from ai.schedule_context import recruitment_round
+
+    document_input = _doc([SAME_SENTENCE_1, SAME_SENTENCE_2], [])
+    document_input["paragraphs"][0]["source_location"]["section"] = "1차 모집 안내"
+    document_input["paragraphs"][1]["source_location"]["section"] = "2차 모집 안내"
+
+    paragraphs = document_input["paragraphs"]
+    assert recruitment_round(paragraphs, 0) == "1"
+    assert recruitment_round(paragraphs, 1) == "2"
+    print("PASS: 섹션 이름의 모집 차수 인식")    
+
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
@@ -1009,3 +1233,6 @@ if __name__ == "__main__":
     test_date_candidate_from_other_paragraph_rejected()
     test_validator_conflict_rules()
     test_normalizer_explicit_conflict_other_obligation_rejected()
+    test_different_sections_not_conflict()
+    test_inline_recruitment_round_not_conflict()
+    test_recruitment_round_from_section_name()
