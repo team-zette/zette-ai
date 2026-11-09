@@ -1212,7 +1212,80 @@ def test_recruitment_round_from_section_name():
     assert recruitment_round(paragraphs, 0) == "1"
     assert recruitment_round(paragraphs, 1) == "2"
     print("PASS: 섹션 이름의 모집 차수 인식")    
+def _time_unspecified_case(review_reasons, review_note):
+    """날짜만 있는 마감 문서와 time_unspecified 중간 JSON을 만든다."""
+    from ai.gemini_extractor import load_example
 
+    document_input = deepcopy(load_example("conflicting_deadlines")["input"])
+    text = "신청자는 2027년 5월 10일까지 신청서를 제출해야 합니다."
+    document_input["paragraphs"][2]["text"] = text
+    document_input["date_candidates"] = [{
+        "source_text": "2027년 5월 10일",
+        "source_location": {"paragraph_index": 2},
+        "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2027-05-10",
+            "end_iso": "2027-05-10",
+            "timezone": None,
+            "precision": "date",
+            "conflict_values": [],
+            "relative_to_event": None,
+            "offset_value": None,
+            "offset_unit": None,
+            "boundary": None,
+            "notes": None,
+        },
+    }]
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [{
+        "item_status": "present",
+        "paragraph_index": 2,
+        "evidence_quote": text,
+        "source_value": text,
+        "normalized_value": {
+            "date_type": "time_unspecified",
+            "start_iso": "2027-05-10",
+            "end_iso": "2027-05-10",
+            "precision": "date",
+        },
+        "review_reasons": review_reasons,
+        "review_note": review_note,
+    }]
+    return intermediate, document_input
+
+
+def test_time_unspecified_deadline_contract():
+    """리뷰 #10: 날짜만 있는 마감은 time_unspecified + date_incomplete로 표현한다."""
+    from ai.gemini_extractor import load_output_schema
+    from ai.extraction_validator import validate_grounding
+
+    validator = Draft202012Validator(
+        load_output_schema(), format_checker=FormatChecker()
+    )
+
+    # 1. 프롬프트 규칙대로 작성하면 normalizer·스키마·근거 검증을 모두 통과
+    intermediate, document_input = _time_unspecified_case(
+        ["date_incomplete"],
+        "마감 시각이 명시되지 않아 확인이 필요합니다.",
+    )
+    result = normalize_extraction(intermediate, document_input)
+    deadline = result["fields"]["final_deadlines"][0]
+
+    assert deadline["normalized_value"]["date_type"] == "time_unspecified"
+    assert deadline["review_required"] is True
+    assert not list(validator.iter_errors(result))
+    validate_grounding(result, document_input)
+    print("PASS: exact_date 후보를 time_unspecified 마감으로 표현")
+
+    # 2. 검토 사유를 비우면 스키마 검증에서 실패해야 한다
+    intermediate, document_input = _time_unspecified_case([], None)
+    result = normalize_extraction(intermediate, document_input)
+
+    assert list(validator.iter_errors(result)), (
+        "검토 사유 없는 time_unspecified가 스키마를 통과했습니다."
+    )
+    print("PASS: 검토 사유 없는 time_unspecified 거부")
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
@@ -1236,3 +1309,4 @@ if __name__ == "__main__":
     test_different_sections_not_conflict()
     test_inline_recruitment_round_not_conflict()
     test_recruitment_round_from_section_name()
+    test_time_unspecified_deadline_contract()

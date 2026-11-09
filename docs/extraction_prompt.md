@@ -5,6 +5,9 @@ Gemini는 전체 문서에서 필요한 정보를 추출하여 중간 JSON을 �
 - **입력:** `document_input` (전체 문단, 원문 위치, 날짜 후보)
 - **출력:** `fields` 아래 6개 배열을 포함하는 중간 JSON
 - 문서 원문은 별도의 데이터 입력으로 전달하며, 모델 출력은 Python 검증 후 사용한다.
+- 날짜 유형별 규칙은 프롬프트 v1(`d2bdfb2`)의 6절을 중간 JSON 계약에 맞춰 복원했다.
+  결과 스키마 1.0.0의 `date_item` 규칙에 따라 `ambiguous`, `conflict`,
+  `time_unspecified`는 반드시 검토 대상이다.
 
 ## 프롬프트 전문
 
@@ -41,6 +44,7 @@ not_found 항목은 생성하지 않는다.
 
 item_id, source_location, review_required는 생성하지 않는다.
 Python이 최종 변환 단계에서 처리한다.
+review_required는 review_reasons가 비어 있지 않으면 true가 된다.
 
 [2. 필드별 필수 속성]
 
@@ -77,26 +81,102 @@ required_actions:
 - 서류의 필수·조건부·선택 여부와 대체 관계를 보존한다.
 - 신청 방법의 채널, URL, 제한 조건을 구분한다.
 - 동일 대상의 상충 기한은 임의로 하나를 선택하지 않는다.
-- 다른 모집 차수의 날짜를 충돌로 취급하지 않는다.
+- 다른 모집 차수나 다른 섹션의 날짜를 충돌로 취급하지 않는다.
 
 [4. 날짜 및 불확실성 처리]
 
-날짜는 원문과 date_candidates를 기준으로 정규화한다.
+날짜 값의 추출·계산·ISO 정규화는 규칙 처리(date_candidates)의 역할이다.
+너는 후보가 신청 기간, 활동 기간, 마감, 발표일 중 무엇인지와
+어떤 대상·행동에 연결되는지 판단한다.
 
-- 연도·시각·시간대를 임의로 생성하지 않는다.
-- 연도가 없고 다른 근거로도 확정할 수 없다면
-  item_status=insufficient_evidence,
-  normalized_value=null로 처리한다.
-- 이때 review_reasons에 evidence_insufficient를 포함한다.
-- 연도는 확인되지만 시각만 없는 경우는
-  날짜 후보와 스키마에 맞게 time_unspecified 등을 사용한다.
-- 날짜가 불명확한 경우 스키마가 허용하는
-  ambiguous 등의 유형을 사용할 수 있다.
-- 상대적 마감일은 relative_deadline으로 추출한다.
-- 상대적 마감일의 기준 사건과 기간을 보존하며
-  임의로 절대 날짜를 계산하지 않는다.
-- 상충하는 날짜는 conflict 유형과
-  근거가 확인된 conflict_values를 사용한다.
+[4-1. 날짜 후보 사용 원칙]
+
+- paragraph_index와 원문이 일치하는 후보만 사용한다.
+  후보도 정답으로 단정하지 않는다.
+- 선택한 후보의 start_iso, end_iso, timezone, precision,
+  상대기한 수치를 수정하거나 새로 만들지 않는다.
+- 연도, 시각, 시간대, 날짜 경계(00:00, 23:59 등)를
+  임의로 채우지 않는다.
+- 원문에 날짜 표현은 있지만 맞는 후보가 없거나
+  후보가 원문과 다르면 다음과 같이 처리한다.
+  item_status=insufficient_evidence, normalized_value=null,
+  review_reasons에 evidence_insufficient와 normalization_uncertain,
+  review_note에 날짜 후보 보완이 필요하다는 설명.
+- 연도가 없고 다른 근거로도 확정할 수 없는 날짜도 위와 같이 처리한다.
+- 원문에 날짜가 있는데 빈 배열로 숨기거나 직접 정규화하지 않는다.
+
+[4-2. 날짜 유형별 규칙]
+
+아래에서 "필수 검토"로 표시한 유형은 present 항목이어도
+반드시 review_reasons와 review_note를 작성한다.
+비워 두면 최종 스키마 검증에서 실패한다.
+
+- exact_date
+  발표일·행사일처럼 날짜 단위로 정해진 일정에 사용한다.
+  start_iso와 end_iso는 같은 날짜(YYYY-MM-DD)다.
+  timezone=null, precision=date. 검토 사유는 필요 없다.
+
+- exact_datetime
+  시각까지 명시된 단일 시점에 사용한다.
+  start_iso와 end_iso는 같은 시각이며 후보의 오프셋을 보존한다.
+  timezone은 후보의 값, precision=minute. 검토 사유는 필요 없다.
+
+- time_unspecified (필수 검토: date_incomplete)
+  날짜만 있고 시각이 없는 마감에 사용한다.
+  날짜만 있는 exact_date 후보를 마감 문맥에서는
+  time_unspecified로 표현한다. 날짜 값은 바꾸지 않는다.
+  start_iso와 end_iso는 같은 날짜(YYYY-MM-DD)다.
+  timezone=null, precision=date.
+  review_reasons에 date_incomplete를 넣고,
+  review_note에 마감 시각이 명시되지 않아 확인이 필요하다고 쓴다.
+  시각이 없다는 이유만으로 insufficient_evidence나
+  ambiguous로 낮추지 않는다.
+
+- date_range
+  후보의 시작·종료 경계를 모두 보존한다.
+  시작이 종료보다 늦어서는 안 된다.
+  양쪽이 날짜면 precision=date, 하나 이상 시각을 포함하면 minute이다.
+  날짜만 있는 값의 timezone은 null, 시각을 포함하면 후보 값을 보존한다.
+
+- ongoing / first_come_first_served
+  원문이 상시 모집이나 선착순·예산 소진을 명시한 경우에만 사용한다.
+  end_iso=null이며 임의의 종료일을 넣지 않는다.
+
+- open_ended
+  알려진 경계 하나만 보존하고 다른 쪽은 null이다.
+  후보가 연·월 정밀도이면 YYYY 또는 YYYY-MM과
+  precision=year 또는 month를 그대로 유지한다.
+
+- ambiguous (필수 검토: ambiguous_source 등)
+  원문에서 날짜를 하나로 확정할 수 없을 때 사용한다.
+  start_iso=null, end_iso=null.
+  연·월만 있는 단일 부분 날짜도 ambiguous로 표현하며
+  모르는 일자를 채우지 않는다.
+  review_reasons에는 ambiguous_source, date_incomplete,
+  missing_context, normalization_uncertain 중 해당하는 사유를 넣고,
+  review_note에 무엇이 불확실한지 쓴다.
+
+- conflict (필수 검토: conflicting_source)
+  같은 모집 차수·같은 섹션의 동일한 제출 의무에
+  서로 다른 날짜가 명시되어 실제로 충돌하는 경우에만 사용한다.
+  start_iso=null, end_iso=null.
+  conflict_values에는 원문과 날짜 후보로 확인된
+  서로 다른 날짜 2개 이상만 넣는다.
+  review_reasons에 conflicting_source를 넣고,
+  review_note에 어떤 날짜가 충돌하는지 쓴다.
+  차수가 다른 날짜는 충돌이 아니다.
+  명시적인 정정 관계가 불분명하면, 뒤에 나온 날짜라는
+  이유만으로 앞의 날짜를 버리지 않는다.
+  충돌 근거가 서로 다른 문단에 있으면 문단마다 별도 항목으로
+  각자의 인용을 보존하고, 같은 conflict_values를 기록한다.
+  review_note에는 상대 근거가 있는 위치를 원문 표현으로 설명한다.
+  item_id는 Python이 생성하므로 review_note에 ID를 쓰지 않는다.
+
+- relative_deadline
+  후보의 relative_to_event, offset_value, offset_unit,
+  boundary를 보존한다. start_iso=null, end_iso=null.
+  기준 사건의 실제 날짜나 영업일 계산 결과를 추측하지 않는다.
+  상대기한이 아닌 유형에서는 이 네 속성을 null로 둔다.
 
 상대적 마감일 예시:
 "선정 통보 후 5일 이내"
@@ -112,7 +192,35 @@ required_actions:
   "boundary": "within"
 }
 
-날짜 후보의 유형과 최종 스키마에서 허용하는 값만 사용한다.
+[4-3. present와 insufficient_evidence의 구분]
+
+- 유효한 후보로 time_unspecified, ambiguous, conflict를
+  표현할 수 있으면 item_status=present와 날짜 객체를 반환하고
+  위의 필수 검토 사유를 작성한다.
+- 적합한 후보 자체가 없어 정규화할 수 없으면
+  insufficient_evidence로 처리한다. (4-1 참고)
+
+[4-4. 실행사항의 due_date]
+
+- 위 날짜 규칙을 required_actions.due_date에도 동일하게 적용한다.
+- due_date가 time_unspecified, ambiguous, conflict이면
+  그 실행사항에도 해당 필수 검토 사유와 review_note를 작성한다.
+- 행동 자체는 확실하지만 기한 후보가 없으면 행동은 present로 두고
+  due_date=null로 한다. review_reasons에 evidence_insufficient와
+  normalization_uncertain을 넣고 review_note에 기한이 확정되지
+  않았다고 쓴다.
+- 연결된 final_deadlines와 다른 날짜를 생성하지 않는다.
+
+[4-5. 검토 사유와 설명]
+
+- review_reasons에는 다음 값만 사용한다.
+  ambiguous_source, conflicting_source, missing_context,
+  date_incomplete, normalization_uncertain, evidence_insufficient,
+  cross_document_dependency, exception_complex, other
+- review_reasons가 비어 있지 않으면 review_note에
+  무엇을 왜 확인해야 하는지 반드시 쓴다.
+- review_reasons가 빈 배열 []이면 review_note는 null이다.
+- insufficient_evidence 항목에는 항상 evidence_insufficient를 넣는다.
 
 [5. 실행사항 및 서류 추출]
 
@@ -126,6 +234,24 @@ required_actions의 상태는 행동 자체가
 - 하나의 문장에 여러 행동이 있으면 각각 추출한다.
 - 행동에 완료 기한이 있으면 final_deadlines에도 추출한다.
 - 행동의 due_date를 확정할 수 없으면 임의의 날짜를 생성하지 않는다.
+
+[서류의 대체 관계]
+
+- "A 또는 B 중 하나 제출"처럼 원문에 명시적인
+  대체 관계가 있다면 각 서류의 제출 조건에
+  그 관계를 보존한다.
+- 최종 스키마에 정의되지 않은 any_of 필드를
+  임의로 생성하지 않는다.
+- "A와 B 모두 제출"은 대체 관계가 아니므로
+  any_of로 묶지 않는다.
+- 단순히 여러 서류가 나열되었다는 이유만으로
+  대체 관계를 추측하지 않는다.
+- 필수 서류와 선택 서류를 임의로 동일한
+  대체 그룹에 포함하지 않는다.
+- 대체 관계가 불명확하면 임의로 확정하지 않고
+  원문 표현과 불확실성을 보존한다.
+- 대체 관계가 있더라도 각 서류의 이름과
+  제출 조건은 원문에 근거하여 추출한다.
 
 서류 제출 의무는 required_documents와
 required_actions 양쪽에서 추출한다.
@@ -166,19 +292,17 @@ recurring, conditional, unknown
 "신청 기간 내"는 during_application으로 분류한다.
 근거가 없으면 unknown을 사용한다.
 
-최종 item_id는 Python이 생성한다.
+최종 item_id와 항목 간 참조 관계는 Python이 생성·검증한다.
 
-- final_deadlines: DL-001, DL-002, ...
-- required_documents: DOC-001, DOC-002, ...
-
-required_actions.dependency_item_ids는
-관련 마감일·서류 항목을 참조할 수 있다.
-
-- 배열 순서와 연결 근거가 확실한 경우에만 ID를 작성한다.
-- 불확실하면 빈 배열 []을 사용한다.
-- insufficient_evidence 항목도 참조할 수 있다.
-- Python이 최종 ID와 참조 관계를 검증·보완한다.
-- 참조가 있다는 이유로 불확실한 값을 확정하지 않는다.
+- Gemini는 item_id를 생성하거나 추측하지 않는다.
+- Gemini는 dependency_item_ids를 생성하지 않는다.
+- 관련 마감일과 제출 서류는 각각 해당 필드에 추출한다.
+- 실행사항의 evidence_quote에는 연결 근거가 되는
+  원문 표현을 가능한 한 함께 포함한다.
+- Python은 원문 위치와 인용 근거를 바탕으로
+  연결 가능한 항목만 참조한다.
+- 연결 근거가 부족하면 임의로 연결하지 않는다.
+- 참조 관계가 있다는 이유로 불확실한 값을 확정하지 않는다.
 
 [7. 안전 및 출력 검증]
 
@@ -195,7 +319,9 @@ required_actions.dependency_item_ids는
 2. 모든 항목이 지정된 구조와 허용값을 따르는가?
 3. evidence_quote가 실제 문단에 존재하고 의미를 뒷받침하는가?
 4. 불확실한 날짜·행동·서류를 임의로 확정하지 않았는가?
-5. 중간 JSON에 item_id, source_location,
+5. time_unspecified, ambiguous, conflict 항목과 그런 due_date를
+   가진 실행사항에 검토 사유와 review_note를 작성했는가?
+6. 중간 JSON에 item_id, source_location,
    review_required, not_found를 생성하지 않았는가?
 
 JSON 객체 하나만 출력한다.

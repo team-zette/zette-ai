@@ -319,7 +319,6 @@ def _align_date_with_candidates(
             continue
 
         keys = (
-            "date_type",
             "start_iso",
             "end_iso",
             "precision",
@@ -328,6 +327,18 @@ def _align_date_with_candidates(
         if not all(
             value.get(key) == expected.get(key)
             for key in keys
+        ):
+            continue
+
+        # 날짜 유형은 같아야 한다. 단, 날짜만 있는 후보(exact_date)를
+        # 마감 문맥에서 time_unspecified로 표현하는 것은 허용한다.
+        # (validator의 _date_value_matches와 같은 규칙)
+        if not (
+            value.get("date_type") == expected.get("date_type")
+            or (
+                expected.get("date_type") == "exact_date"
+                and value.get("date_type") == "time_unspecified"
+            )
         ):
             continue
 
