@@ -3,10 +3,12 @@
 날짜는 원문에 실제로 존재하는 날짜 후보와 값·위치가 모두 일치해야 한다.
 후보가 하나도 없으면 날짜를 확정할 근거가 없으므로 검증에 실패한다.
 충돌 날짜는 각 날짜가 같은 모집 차수의 동일한 제출 의무에서 확인되어야 한다.
+원문에서 대체 관계로 연결된 서류를 대체 그룹 없이 모두 필수로 추출하면 거부한다.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ai.extraction_errors import ExtractionInputError, OutputValidationError
@@ -292,6 +294,99 @@ def _date_candidate_errors(result: dict, document_input: dict) -> list[str]:
     return errors
 
 
+# 원문에서 두 서류를 대체 관계로 연결하는 표현
+# 'A 또는 B', 'A 혹은 B', 'A나 B', 'A이나 B'
+_ALTERNATIVE_CONNECTOR = re.compile(r"\s*(?:,|·|/)?\s*(?:또는|혹은|이나|나)\s*")
+# 'A, B 중 하나', 'A와 B 중 택1'처럼 나열 뒤에 선택 표현이 오는 경우
+_LIST_CONNECTOR = re.compile(r"\s*(?:,|·|/|와|과|및)\s*")
+_CHOICE_AFTER = re.compile(
+    r"\s*(?:을|를|의)?\s*(?:중|가운데)\s*"
+    r"(?:하나|한\s*가지|1\s*(?:부|개|종|가지)?|택\s*1)"
+    r"|\s*(?:중\s*)?택\s*1"
+)
+# 두 서류명 사이의 최대 거리(글자 수). 멀리 떨어진 서류는 대체 관계로 보지 않는다.
+_ALTERNATIVE_MAX_GAP = 12
+
+
+def _is_alternative_pair(text: str, name_a: str, name_b: str) -> bool:
+    """원문에서 두 서류명이 대체 표현으로 바로 연결되어 있는지 확인한다."""
+    for first, second in ((name_a, name_b), (name_b, name_a)):
+        for match in re.finditer(re.escape(first), text):
+            end = match.end()
+            next_start = text.find(second, end)
+
+            if next_start == -1 or next_start - end > _ALTERNATIVE_MAX_GAP:
+                continue
+
+            between = text[end:next_start]
+
+            if _ALTERNATIVE_CONNECTOR.fullmatch(between):
+                return True
+
+            if (
+                _LIST_CONNECTOR.fullmatch(between)
+                and _CHOICE_AFTER.match(text[next_start + len(second):])
+            ):
+                return True
+
+    return False
+
+
+def _document_alternative_errors(result: dict, document_input: dict) -> list[str]:
+    """대체 관계로 보이는 서류가 그룹 없이 모두 required로 추출되었는지 검사한다.
+
+    대체 그룹이 있는 경우의 연산자·required 검사는 lint_answer가 담당한다.
+    여기서는 그룹 자체가 누락되어 lint를 우회하는 경우만 잡는다. (리뷰 #9)
+    """
+    fields = _require_result(result)
+    paragraphs = _require_document(document_input)
+    by_paragraph: dict[int, list[tuple]] = {}
+
+    for item in fields.get("required_documents", []):
+        if item.get("item_status") != "present":
+            continue
+
+        normalized = item.get("normalized_value")
+
+        if (
+            not isinstance(normalized, dict)
+            or normalized.get("requiredness") != "required"
+            or normalized.get("alternative_group_id")
+        ):
+            continue
+
+        name = normalized.get("name")
+        index = _item_paragraph_index(item)
+
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or type(index) is not int
+            or not 0 <= index < len(paragraphs)
+        ):
+            continue
+
+        by_paragraph.setdefault(index, []).append(
+            (item.get("item_id"), name.strip())
+        )
+
+    errors: list[str] = []
+
+    for index, documents in by_paragraph.items():
+        text = paragraphs[index]["text"]
+
+        for i, (id_a, name_a) in enumerate(documents):
+            for id_b, name_b in documents[i + 1:]:
+                if _is_alternative_pair(text, name_a, name_b):
+                    errors.append(
+                        f"{id_a}, {id_b}: 원문에서 대체 관계로 연결된 서류가 "
+                        "대체 그룹 없이 모두 required로 추출되었습니다. "
+                        f"(문단={index})"
+                    )
+
+    return errors
+
+
 def _raise_if_errors(title: str, errors: list[str], reason: str) -> None:
     if errors:
         raise OutputValidationError(
@@ -318,12 +413,22 @@ def validate_date_candidates(result: dict, document_input: dict) -> None:
     )
 
 
+def validate_document_alternatives(result: dict, document_input: dict) -> None:
+    """대체 관계 서류가 그룹 없이 모두 required로 추출되지 않았는지 검증한다."""
+    _raise_if_errors(
+        "대체 서류 검증 실패:",
+        _document_alternative_errors(result, document_input),
+        "DOCUMENT_ALTERNATIVE_MISMATCH",
+    )
+
+
 def validate_grounding(result: dict, document_input: dict) -> None:
-    """원문 근거와 날짜 후보 오류를 모아 보고한다."""
+    """원문 근거, 날짜 후보, 대체 서류의 원문 일치 오류를 모아 보고한다."""
     _raise_if_errors(
         "근거 검증 실패:",
         _source_evidence_errors(result, document_input)
-        + _date_candidate_errors(result, document_input),
+        + _date_candidate_errors(result, document_input)
+        + _document_alternative_errors(result, document_input),
         "GROUNDING_FAILED",
     )
 

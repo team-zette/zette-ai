@@ -1285,7 +1285,121 @@ def test_time_unspecified_deadline_contract():
     assert list(validator.iter_errors(result)), (
         "검토 사유 없는 time_unspecified가 스키마를 통과했습니다."
     )
-    print("PASS: 검토 사유 없는 time_unspecified 거부")
+    print("PASS: 검토 사유 없는 time_unspecified 거부")\
+
+ALTERNATIVE_TEXT = "신청자는 신분증 또는 여권 중 하나를 제출해야 합니다."
+
+
+def _document_case(text, documents):
+    """서류 항목들을 담은 중간 JSON과 완전한 형식의 문서 입력을 만든다."""
+    from ai.gemini_extractor import load_example
+
+    document_input = deepcopy(load_example("conflicting_deadlines")["input"])
+    document_input["paragraphs"][2]["text"] = text
+    document_input["date_candidates"] = []
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_documents"] = [
+        {
+            "item_status": "present",
+            "paragraph_index": 2,
+            "evidence_quote": text,
+            "source_value": text,
+            "normalized_value": normalized,
+            "review_reasons": [],
+            "review_note": None,
+        }
+        for normalized in documents
+    ]
+    return intermediate, document_input
+
+
+def _alternative_document(name, bundle):
+    return {
+        "name": name,
+        "requiredness": "conditional",
+        "condition": "신분증 또는 여권 중 하나 제출",
+        "alternative_group_id": "ALT-1",
+        "alternative_set_operator": "any_of",
+        "alternative_bundle_id": f"ALT-1-B{bundle}",
+        "bundle_operator": "all_of",
+        "alternative_clause_id": f"ALT-1-B{bundle}-C1",
+        "clause_operator": "all_of",
+    }
+
+
+def test_alternative_documents_without_group_rejected():
+    """리뷰 #9: '신분증 또는 여권 중 하나'를 그룹 없이 둘 다 required로 추출하면 실패한다."""
+    from ai.extraction_validator import validate_document_alternatives
+
+    intermediate, document_input = _document_case(
+        ALTERNATIVE_TEXT,
+        [
+            {"name": "신분증", "requiredness": "required"},
+            {"name": "여권", "requiredness": "required"},
+        ],
+    )
+    result = normalize_extraction(intermediate, document_input)
+
+    try:
+        validate_document_alternatives(result, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "DOCUMENT_ALTERNATIVE_MISMATCH"
+        print("PASS: 그룹 없는 대체 서류의 required 추출 거부")
+    else:
+        raise AssertionError("대체 관계 서류를 둘 다 required로 허용했습니다.")
+
+    try:
+        validate_grounding(result, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "GROUNDING_FAILED"
+        print("PASS: validate_grounding에서도 대체 서류 오류 보고")
+    else:
+        raise AssertionError("validate_grounding이 대체 서류 오류를 놓쳤습니다.")
+
+
+def test_alternative_documents_with_group_pass():
+    """프롬프트 예시 1대로 세트·번들·절을 작성하면 모든 검증을 통과한다."""
+    from ai.gemini_extractor import load_output_schema
+
+    intermediate, document_input = _document_case(
+        ALTERNATIVE_TEXT,
+        [_alternative_document("신분증", 1), _alternative_document("여권", 2)],
+    )
+    result = normalize_extraction(intermediate, document_input)
+
+    validator = Draft202012Validator(
+        load_output_schema(), format_checker=FormatChecker()
+    )
+    assert not list(validator.iter_errors(result))
+    assert not lint_answer(result)
+    validate_grounding(result, document_input)
+    print("PASS: 세트·번들·절로 묶은 대체 서류 허용")
+
+    # 그룹은 만들었지만 any_of 세트의 서류를 required로 두면 lint가 거부한다.
+    wrong = [_alternative_document("신분증", 1), _alternative_document("여권", 2)]
+    for document in wrong:
+        document["requiredness"] = "required"
+
+    intermediate, document_input = _document_case(ALTERNATIVE_TEXT, wrong)
+    result = normalize_extraction(intermediate, document_input)
+    assert any("required" in error for error in lint_answer(result))
+    print("PASS: any_of 세트 안의 required 서류는 lint가 거부")
+
+
+def test_all_of_documents_not_flagged():
+    """'A와 B 모두 제출'은 대체 관계가 아니므로 둘 다 required여도 통과한다."""
+    intermediate, document_input = _document_case(
+        "신청자는 신분증과 여권을 모두 제출해야 합니다.",
+        [
+            {"name": "신분증", "requiredness": "required"},
+            {"name": "여권", "requiredness": "required"},
+        ],
+    )
+    result = normalize_extraction(intermediate, document_input)
+    validate_grounding(result, document_input)
+    print("PASS: 모두 제출하는 서류는 대체 관계로 보지 않음")
+
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
@@ -1310,3 +1424,6 @@ if __name__ == "__main__":
     test_inline_recruitment_round_not_conflict()
     test_recruitment_round_from_section_name()
     test_time_unspecified_deadline_contract()
+    test_alternative_documents_without_group_rejected()
+    test_alternative_documents_with_group_pass()
+    test_all_of_documents_not_flagged()

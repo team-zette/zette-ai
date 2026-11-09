@@ -8,6 +8,7 @@ Gemini는 전체 문서에서 필요한 정보를 추출하여 중간 JSON을 �
 - 날짜 유형별 규칙은 프롬프트 v1(`d2bdfb2`)의 6절을 중간 JSON 계약에 맞춰 복원했다.
   결과 스키마 1.0.0의 `date_item` 규칙에 따라 `ambiguous`, `conflict`,
   `time_unspecified`는 반드시 검토 대상이다.
+- 대체 서류 규칙은 v1의 3절과 `schema_guide.md`의 세트·번들·절 정의를 복원했다.
 
 ## 프롬프트 전문
 
@@ -237,21 +238,70 @@ required_actions의 상태는 행동 자체가
 
 [서류의 대체 관계]
 
-- "A 또는 B 중 하나 제출"처럼 원문에 명시적인
-  대체 관계가 있다면 각 서류의 제출 조건에
-  그 관계를 보존한다.
-- 최종 스키마에 정의되지 않은 any_of 필드를
-  임의로 생성하지 않는다.
-- "A와 B 모두 제출"은 대체 관계가 아니므로
-  any_of로 묶지 않는다.
-- 단순히 여러 서류가 나열되었다는 이유만으로
-  대체 관계를 추측하지 않는다.
-- 필수 서류와 선택 서류를 임의로 동일한
-  대체 그룹에 포함하지 않는다.
-- 대체 관계가 불명확하면 임의로 확정하지 않고
-  원문 표현과 불확실성을 보존한다.
-- 대체 관계가 있더라도 각 서류의 이름과
-  제출 조건은 원문에 근거하여 추출한다.
+원문에 "A 또는 B 중 하나 제출"처럼 명시적인 대체 관계가 있으면
+세트 → 번들 → 절의 3단계 구조와 any_of / all_of 연산자로
+원문 논리를 보존한다.
+
+- 세트: alternative_group_id, alternative_set_operator
+  하나의 제출 요건 전체다. 세트 안의 번들을 연결한다.
+- 번들: alternative_bundle_id, bundle_operator
+  세트 안에서 하나의 선택지가 되는 묶음이다. 번들 안의 절을 연결한다.
+- 절: alternative_clause_id, clause_operator
+  번들 안의 개별 조건이다. 같은 절 안의 서류를 연결한다.
+
+규칙:
+- alternative_group_id를 쓰면 alternative_set_operator,
+  alternative_bundle_id, bundle_operator, alternative_clause_id,
+  clause_operator를 모두 채운다.
+  대체 관계가 없는 서류는 이 6개 속성을 모두 null로 둔다.
+- 연산자 값은 any_of 또는 all_of만 사용한다.
+  any_of는 별도 필드가 아니라 연산자 값이다.
+- 세트·번들·절 ID는 서류 묶음을 구분하는 문서 내 식별자다.
+  ALT-1, ALT-1-B1, ALT-1-B1-C1처럼 작성한다. item_id와는 다르다.
+- 같은 세트·번들·절에 속한 서류는 그 단계의 연산자가 모두 같아야 한다.
+- 서류가 하나뿐인 번들이나 절의 연산자는 all_of로 둔다.
+- any_of 세트에 속한 개별 서류는 어느 것도
+  requiredness=required로 표시하지 않는다.
+  원문 조건에 맞게 conditional 등을 사용하고,
+  condition에 대체 관계를 원문 표현으로 적는다.
+- 서류 제출 행동 자체가 필수라는 사실은 required_actions의
+  mandatory=true로 표현한다. 개별 서류의 필수 여부와 구분한다.
+- "A와 B 모두 제출"은 대체 관계가 아니다.
+  대체 그룹을 만들지 않고 각 서류를 required로 둔다.
+- 여러 서류가 나열되었다는 이유만으로 대체 관계를 추측하지 않는다.
+- 필수 서류와 선택 서류를 같은 대체 그룹에 넣지 않는다.
+- 대체 관계의 논리를 확정할 수 없으면 구조를 임의로 만들지 않는다.
+  review_reasons에 exception_complex를 넣고 review_note에 설명한다.
+
+예시 1:
+"신청자는 신분증 또는 여권 중 하나를 제출해야 합니다."
+
+required_documents 항목 1:
+  name="신분증", requiredness="conditional",
+  condition="신분증 또는 여권 중 하나 제출",
+  alternative_group_id="ALT-1", alternative_set_operator="any_of",
+  alternative_bundle_id="ALT-1-B1", bundle_operator="all_of",
+  alternative_clause_id="ALT-1-B1-C1", clause_operator="all_of"
+
+required_documents 항목 2:
+  name="여권", requiredness="conditional",
+  condition="신분증 또는 여권 중 하나 제출",
+  alternative_group_id="ALT-1", alternative_set_operator="any_of",
+  alternative_bundle_id="ALT-1-B2", bundle_operator="all_of",
+  alternative_clause_id="ALT-1-B2-C1", clause_operator="all_of"
+
+required_actions:
+  action="신분증 또는 여권 중 하나 제출", mandatory=true
+
+예시 2:
+"임대차계약서 또는 (입실확인서나 실거주확인서 중 하나와 임대사업자등록증)"
+
+- 세트 ALT-2: 두 번들을 any_of로 연결한다.
+- 번들 ALT-2-B1: 임대차계약서 하나. 절 ALT-2-B1-C1, 연산자는 모두 all_of.
+- 번들 ALT-2-B2: 증명 절과 등록증 절을 all_of로 연결한다.
+  - 절 ALT-2-B2-C1: 입실확인서와 실거주확인서를 any_of로 연결한다.
+  - 절 ALT-2-B2-C2: 임대사업자등록증 하나. 연산자는 all_of.
+- 다섯 서류 모두 any_of 세트에 속하므로 required로 두지 않는다.
 
 서류 제출 의무는 required_documents와
 required_actions 양쪽에서 추출한다.
@@ -321,7 +371,9 @@ recurring, conditional, unknown
 4. 불확실한 날짜·행동·서류를 임의로 확정하지 않았는가?
 5. time_unspecified, ambiguous, conflict 항목과 그런 due_date를
    가진 실행사항에 검토 사유와 review_note를 작성했는가?
-6. 중간 JSON에 item_id, source_location,
+6. 대체 관계 서류를 세트·번들·절로 묶었고,
+   any_of 세트의 서류를 required로 표시하지 않았는가?
+7. 중간 JSON에 item_id, source_location,
    review_required, not_found를 생성하지 않았는가?
 
 JSON 객체 하나만 출력한다.
