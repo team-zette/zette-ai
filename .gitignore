@@ -219,6 +219,7 @@ tempCodeRunnerFile.py
 /evaluation/scripts/build_labels.py
 
 # Environment variants
+.env
 .env.*
 !.env.example
 
@@ -241,3 +242,14 @@ __marimo__/
 /samples/*.jpeg
 /samples/*.txt
 /samples/*.hwp
+
+# Gemini API debug responses (may contain document content)
+/debug_outputs/
+
+# Local backups
+/backups/
+
+# Local AI development backups
+/.local_backup/
+ai/gemini_extractor.py.before_intermediate
+ai/gemini_extractor_before_quote_fix.py

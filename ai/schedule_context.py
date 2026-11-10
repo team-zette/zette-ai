@@ -1,0 +1,339 @@
+"""문단의 모집 차수와 제출 의무를 식별해 날짜 충돌 판단에 사용한다.
+
+normalizer(충돌 생성·검증)와 validator(최종 검증)가 반드시 같은 기준을
+쓰도록 한 곳에 둔다. 기준을 바꿀 때는 이 파일만 수정한다.
+
+같은 제출 의무의 키는 (섹션, 모집 차수, 날짜를 지운 절)이다.
+- 비교 단위는 문단 전체가 아니라 날짜가 들어 있는 절이다.
+  한 문단에 서로 다른 제출 의무가 있어도 구분할 수 있다.
+- 섹션이 없는 문서(None)는 섹션으로 구분하지 않는다.
+- 모집 차수는 절 → 문단 → 앞쪽 제목 문단 → 섹션 이름 순으로 찾는다.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Callable, Iterable
+
+# '1차 모집', '2차 접수', '3차 신청'
+ROUND_PATTERN = re.compile(r"(\d+)\s*차\s*(?:모집|접수|신청)")
+
+# 같은 제출 의무인지 비교할 때 날짜 부분은 무시한다.
+DATE_PATTERN = re.compile(
+    r"20\d{2}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*\d{1,2}:\d{2})?"
+)
+
+# '본문:', '일정 안내:'처럼 같은 내용을 다른 위치에서 반복할 때 붙는 머리말
+LABEL_PREFIX = re.compile(r"^(?:본문|일정\s*안내)\s*:\s*")
+
+# 절 경계: 쉼표·세미콜론·줄바꿈, 숫자 뒤가 아닌 마침표, 대등 연결어미
+CLAUSE_BOUNDARY = re.compile(
+    r"[,;!?\n]|(?<!\d)\.(?=\s|$)|(?:하고|하며|이며|이고|지만|으나)(?=\s)"
+)
+
+# 제목 문단 판단: 짧고, 날짜가 없고, 문장으로 끝나지 않으며, 모집 차수가 하나뿐
+HEADING_MAX_LENGTH = 40
+SENTENCE_END = re.compile(r"(?:다|요)\s*[.!]?\s*$")
+
+EXACT_DATE_TYPES = ("exact_date", "exact_datetime")
+
+# 다른 문단의 일정을 명시적으로 가리키는 표현
+# '아래 일정 항목을 따릅니다', '다음 표의 기한', '아래와 같이', '상기 일정에 따라' 등
+# 앞에 한글이 붙은 경우('상위 항목', '이하 생략')는 참조로 보지 않는다.
+_REFERENCE_TARGET = r"(?:의\s*)?(?:일정|표|항목|내용|기한|마감|안내|사항)"
+FORWARD_REFERENCE = re.compile(
+    r"(?<![가-힣])(?:아래|다음|하기)\s*" + _REFERENCE_TARGET
+    + r"|(?<![가-힣])(?:아래|다음)과\s*같"
+)
+BACKWARD_REFERENCE = re.compile(
+    r"(?<![가-힣])(?:위|상기|앞)\s*" + _REFERENCE_TARGET
+    + r"|(?<![가-힣])(?:위|앞)와\s*같"
+)
+# 참조 표현이 가리킬 수 있는 문단 범위
+REFERENCE_WINDOW = 3
+
+
+def _default_contains(text: str, part: str) -> bool:
+    return part in text
+
+
+def _paragraph(paragraphs: list, index) -> dict | None:
+    if type(index) is not int or not 0 <= index < len(paragraphs):
+        return None
+
+    paragraph = paragraphs[index]
+    return paragraph if isinstance(paragraph, dict) else None
+
+
+def _paragraph_text(paragraphs: list, index) -> str | None:
+    paragraph = _paragraph(paragraphs, index)
+
+    if paragraph is None:
+        return None
+
+    text = paragraph.get("text")
+    return text if isinstance(text, str) else None
+
+
+def paragraph_section(paragraphs: list, index) -> str | None:
+    """문단의 source_location.section. 비어 있으면 None."""
+    paragraph = _paragraph(paragraphs, index)
+
+    if paragraph is None:
+        return None
+
+    location = paragraph.get("source_location")
+
+    if not isinstance(location, dict):
+        return None
+
+    section = location.get("section")
+
+    if isinstance(section, str) and section.strip():
+        return re.sub(r"\s+", " ", section.strip())
+
+    return None
+
+
+def clause_at(text: str, start: int, end: int) -> str:
+    """text[start:end]를 포함하는 절을 반환한다."""
+    clause_start = 0
+
+    for match in CLAUSE_BOUNDARY.finditer(text):
+        if match.end() <= start:
+            clause_start = match.end()
+        elif match.start() >= end:
+            return text[clause_start:match.start()]
+
+    return text[clause_start:]
+
+
+def clause_containing(text: str, fragment: str | None) -> str:
+    """fragment가 처음 등장하는 절을 반환한다. 찾지 못하면 text 전체."""
+    if not fragment:
+        return text
+
+    position = text.find(fragment)
+
+    if position == -1:
+        return text
+
+    return clause_at(text, position, position + len(fragment))
+
+
+def _single_round(text: str) -> str | None:
+    """텍스트에 등장하는 모집 차수가 하나뿐이면 그 번호, 아니면 None."""
+    rounds = set(ROUND_PATTERN.findall(text))
+    return rounds.pop() if len(rounds) == 1 else None
+
+
+def is_round_heading(text: str) -> bool:
+    """'1차 모집', '[2차 모집]', '1차 모집 안내' 같은 제목 문단인지 판단한다.
+
+    '1차 모집과 2차 모집은 별도로 진행됩니다.'처럼 차수가 여러 개이거나
+    문장으로 끝나는 문단은 제목이 아니다.
+    """
+    stripped = text.strip()
+
+    return bool(
+        stripped
+        and len(stripped) <= HEADING_MAX_LENGTH
+        and not DATE_PATTERN.search(stripped)
+        and not SENTENCE_END.search(stripped)
+        and _single_round(stripped) is not None
+    )
+
+
+def recruitment_round(paragraphs: list, index, clause: str | None = None) -> str | None:
+    """모집 차수를 찾는다. 없으면 None.
+
+    1. 날짜가 들어 있는 절에 차수가 하나만 있으면 그 차수
+    2. 문단 전체에 차수가 하나만 있으면 그 차수
+       (문단에 차수가 여러 개면 판단하지 않는다)
+    3. 문단 위치에서 가장 가까운 앞쪽 제목 문단의 차수
+    4. 섹션 이름에 포함된 차수
+    """
+    text = _paragraph_text(paragraphs, index)
+
+    if text is None:
+        return None
+
+    if clause:
+        round_id = _single_round(clause)
+
+        if round_id:
+            return round_id
+
+    paragraph_rounds = set(ROUND_PATTERN.findall(text))
+
+    if len(paragraph_rounds) == 1:
+        return paragraph_rounds.pop()
+
+    if len(paragraph_rounds) > 1:
+        return None
+
+    for i in range(index - 1, -1, -1):
+        heading = _paragraph_text(paragraphs, i)
+
+        if heading is not None and is_round_heading(heading):
+            return _single_round(heading)
+
+    section = paragraph_section(paragraphs, index)
+
+    if section:
+        return _single_round(section)
+
+    return None
+
+
+def obligation_key(paragraphs: list, index, date_text: str | None = None) -> tuple | None:
+    """(섹션, 모집 차수, 날짜를 지운 절)을 같은 제출 의무의 식별 키로 사용한다.
+
+    date_text를 주면 그 날짜가 들어 있는 절만 비교한다.
+    """
+    text = _paragraph_text(paragraphs, index)
+
+    if text is None:
+        return None
+
+    clause = clause_containing(text, date_text)
+    line = LABEL_PREFIX.sub("", clause.strip())
+    line = DATE_PATTERN.sub("<DATE>", line)
+
+    return (
+        paragraph_section(paragraphs, index),
+        recruitment_round(paragraphs, index, clause),
+        re.sub(r"\s+", "", line),
+    )
+
+
+def referenced_paragraphs(paragraphs: list, index) -> list[int]:
+    """문단이 명시적으로 참조하는 다른 문단 번호 목록을 반환한다.
+
+    '아래/다음/하기 ~'는 뒤쪽 REFERENCE_WINDOW개 문단을,
+    '위/상기/앞 ~'은 앞쪽 REFERENCE_WINDOW개 문단을 가리킨다.
+    참조 표현이 없으면 빈 목록이다.
+    """
+    text = _paragraph_text(paragraphs, index)
+
+    if text is None:
+        return []
+
+    referenced = []
+
+    if FORWARD_REFERENCE.search(text):
+        referenced.extend(
+            i for i in range(index + 1, min(len(paragraphs), index + 1 + REFERENCE_WINDOW))
+        )
+
+    if BACKWARD_REFERENCE.search(text):
+        referenced.extend(
+            i for i in range(max(0, index - REFERENCE_WINDOW), index)
+        )
+
+    return sorted(set(referenced))
+
+
+def grounded_date_sources(
+    paragraphs: list,
+    candidates: Iterable,
+    contains: Callable[[str, str], bool] = _default_contains,
+) -> dict[str, list[tuple[int, str]]]:
+    """원문에 실제로 존재하는 날짜 후보를 ISO 값 → [(문단 번호, 후보 원문)]으로 모은다."""
+    result: dict[str, list[tuple[int, str]]] = {}
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+
+        location = candidate.get("source_location")
+        value = candidate.get("normalized_value")
+        source_text = candidate.get("source_text")
+
+        if not isinstance(location, dict) or not isinstance(value, dict):
+            continue
+
+        index = location.get("paragraph_index")
+        paragraph = _paragraph_text(paragraphs, index)
+
+        if (
+            paragraph is None
+            or not isinstance(source_text, str)
+            or not source_text.strip()
+            or not contains(paragraph, source_text)
+        ):
+            continue
+
+        if value.get("date_type") not in EXACT_DATE_TYPES:
+            continue
+
+        for key in ("start_iso", "end_iso"):
+            iso = value.get(key)
+
+            if isinstance(iso, str):
+                sources = result.setdefault(iso, [])
+
+                if (index, source_text) not in sources:
+                    sources.append((index, source_text))
+
+    return result
+
+
+def classify_conflict_dates(
+    paragraphs: list,
+    candidates: Iterable,
+    item_index,
+    values: Iterable[str],
+    contains: Callable[[str, str], bool] = _default_contains,
+) -> tuple[list[str], list[str]]:
+    """충돌 날짜를 검사해 (원문 근거 없음, 다른 제출 의무) 목록을 반환한다.
+
+    모든 날짜가 충돌 항목과 '하나의 같은' 제출 의무 키를 공유해야 한다.
+    한 문단에 서로 다른 의무의 날짜가 있어도 각자 다른 키를 가지므로
+    하나의 충돌로 묶이지 않는다. 두 목록이 모두 비어 있어야 유효하다.
+    """
+    values = list(values)
+    sources = grounded_date_sources(paragraphs, candidates, contains)
+
+    missing = [value for value in values if value not in sources]
+    present = [value for value in values if value in sources]
+
+    if not present:
+        return missing, []
+
+    def keys_of(value):
+        keys = set()
+        for index, text in sources[value]:
+            key = obligation_key(paragraphs, index, text)
+            if key is not None:
+                keys.add(key)
+        return keys
+
+    value_keys = {value: keys_of(value) for value in present}
+
+    # 항목 문단에 있는 충돌 날짜의 절을 항목의 의무로 본다.
+    item_keys = set()
+    for value in present:
+        for index, text in sources[value]:
+            if index == item_index:
+                key = obligation_key(paragraphs, index, text)
+                if key is not None:
+                    item_keys.add(key)
+
+    if not item_keys:
+        fallback = obligation_key(paragraphs, item_index)
+        if fallback is not None:
+            item_keys.add(fallback)
+
+    common = set.intersection(*value_keys.values()) & item_keys
+
+    if common:
+        return missing, []
+
+    other_obligation = [
+        value for value in present if not (value_keys[value] & item_keys)
+    ]
+
+    # 항목과 키가 겹치는 날짜는 있지만 모두가 공유하는 키가 없으면
+    # 하나의 충돌로 볼 수 없으므로 전부 보고한다.
+    return missing, other_obligation or present
