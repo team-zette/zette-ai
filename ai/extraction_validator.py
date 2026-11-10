@@ -4,6 +4,7 @@
 후보가 하나도 없으면 날짜를 확정할 근거가 없으므로 검증에 실패한다.
 충돌 날짜는 각 날짜가 같은 모집 차수의 동일한 제출 의무에서 확인되어야 한다.
 원문에서 대체 관계로 연결된 서류를 대체 그룹 없이 모두 필수로 추출하면 거부한다.
+원문이 제출 의무를 부정하는 서류를 필수로 추출하면 거부한다.
 """
 
 from __future__ import annotations
@@ -11,8 +12,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ai.document_obligation import contradicts_required
 from ai.extraction_errors import ExtractionInputError, OutputValidationError
-from ai.schedule_context import classify_conflict_dates
+from ai.schedule_context import classify_conflict_dates, referenced_paragraphs
 from ai.text_utils import contains_text
 
 MIN_QUOTE_LENGTH = 2
@@ -279,9 +281,18 @@ def _date_candidate_errors(result: dict, document_input: dict) -> list[str]:
                 continue
 
             # 같은 날짜가 여러 문단에 있어도, 항목이 인용한 문단의 후보만 인정한다.
+            # 실행사항의 due_date는 그 문단이 명시적으로 참조한 문단의 후보도 인정한다.
+            references = (
+                referenced_paragraphs(paragraphs, item_index)
+                if field == "required_actions"
+                else []
+            )
             located = any(
-                index == item_index
-                and (contains_text(quote, text) or contains_text(text, quote))
+                (
+                    index == item_index
+                    and (contains_text(quote, text) or contains_text(text, quote))
+                )
+                or index in references
                 for index, text in same_value
             )
 
@@ -387,6 +398,40 @@ def _document_alternative_errors(result: dict, document_input: dict) -> list[str
     return errors
 
 
+def _document_obligation_errors(result: dict, document_input: dict) -> list[str]:
+    """원문이 제출 의무를 부정하는데 required로 남은 서류를 찾는다. (리뷰 #2)
+
+    normalizer는 이런 서류를 unknown과 검토 대상으로 바꾸므로, 여기서는
+    어떤 경로로든 required가 남은 경우를 최종적으로 막는다.
+    """
+    fields = _require_result(result)
+    paragraphs = _require_document(document_input)
+    errors: list[str] = []
+
+    for item in fields.get("required_documents", []):
+        if item.get("item_status") != "present":
+            continue
+
+        normalized = item.get("normalized_value")
+        index = _item_paragraph_index(item)
+
+        if (
+            not isinstance(normalized, dict)
+            or normalized.get("requiredness") != "required"
+            or type(index) is not int
+            or not 0 <= index < len(paragraphs)
+        ):
+            continue
+
+        if contradicts_required(paragraphs[index]["text"], normalized.get("name")):
+            errors.append(
+                f"{item.get('item_id')}: 원문이 제출 의무를 부정하는데 "
+                f"required로 추출되었습니다. (문단={index})"
+            )
+
+    return errors
+
+
 def _raise_if_errors(title: str, errors: list[str], reason: str) -> None:
     if errors:
         raise OutputValidationError(
@@ -422,13 +467,23 @@ def validate_document_alternatives(result: dict, document_input: dict) -> None:
     )
 
 
+def validate_document_obligations(result: dict, document_input: dict) -> None:
+    """원문이 제출 의무를 부정하는 서류가 required로 남지 않았는지 검증한다."""
+    _raise_if_errors(
+        "서류 제출 의무 검증 실패:",
+        _document_obligation_errors(result, document_input),
+        "DOCUMENT_OBLIGATION_MISMATCH",
+    )
+
+
 def validate_grounding(result: dict, document_input: dict) -> None:
-    """원문 근거, 날짜 후보, 대체 서류의 원문 일치 오류를 모아 보고한다."""
+    """원문 근거, 날짜 후보, 대체 서류, 제출 의무의 원문 일치 오류를 모아 보고한다."""
     _raise_if_errors(
         "근거 검증 실패:",
         _source_evidence_errors(result, document_input)
         + _date_candidate_errors(result, document_input)
-        + _document_alternative_errors(result, document_input),
+        + _document_alternative_errors(result, document_input)
+        + _document_obligation_errors(result, document_input),
         "GROUNDING_FAILED",
     )
 
@@ -489,6 +544,22 @@ def validate_cross_field_consistency(result: dict) -> None:
                 )
 
         due_date = normalized.get("due_date")
+
+        # 근거가 부족한 마감에만 연결된 실행사항은 기한이 확정되지 않았으므로
+        # 검토 대상이어야 한다. (리뷰 #10 후속)
+        if due_date is None:
+            linked = [
+                deadline for deadline in deadlines
+                if deadline.get("item_id") in dependencies
+            ]
+            unresolved = linked and not any(
+                deadline.get("normalized_value") for deadline in linked
+            )
+            if unresolved and not action.get("review_required"):
+                errors.append(
+                    f"{action_id}: 연결된 마감이 확정되지 않았는데 "
+                    "검토 대상으로 표시되지 않았습니다."
+                )
 
         if due_date is not None:
             linked_deadlines = [

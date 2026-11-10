@@ -1588,7 +1588,614 @@ def test_model_dependency_ids_replaced_by_python():
     assert dependencies == ["DL-001"], dependencies
     validate_cross_field_consistency(result)
     print("PASS: 모델의 잘못된 dependency ID를 버리고 원문 근거로 다시 연결")
+def test_round_heading_with_suffix_not_conflict():
+    """리뷰 #1 후속: '1차 모집 안내'처럼 제목에 말이 붙어도 차수를 구분한다."""
+    from ai.extraction_validator import validate_date_candidates
 
+    document_input = _doc(
+        ["1차 모집 안내", SAME_SENTENCE_1, "2차 모집 안내", SAME_SENTENCE_2],
+        [
+            _candidate(1, "2027년 5월 10일 17:00", ISO_1),
+            _candidate(3, "2027년 5월 11일 18:00", ISO_2),
+        ],
+    )
+
+    result = normalize_extraction(
+        _deadline_intermediate([
+            (1, SAME_SENTENCE_1, ISO_1),
+            (3, SAME_SENTENCE_2, ISO_2),
+        ]),
+        document_input,
+    )
+    assert "conflict" not in _date_types(result)
+    print("PASS: '1차 모집 안내' 제목의 마감일은 충돌로 묶지 않음")
+
+    _expect_date_mismatch(
+        _conflict_result(1, SAME_SENTENCE_1, [ISO_1, ISO_2]),
+        document_input,
+        "validator: '모집 안내' 제목이 다른 날짜의 충돌 거부",
+    )
+
+
+def test_same_paragraph_different_obligations_not_conflict():
+    """리뷰 #1 후속: 같은 문단의 서로 다른 제출 의무는 충돌이 아니다."""
+    text = "신청서는 2027년 5월 10일 17:00까지, 추천서는 2027년 5월 11일 18:00까지 제출해야 합니다."
+    document_input = _doc(
+        [text],
+        [
+            _candidate(0, "2027년 5월 10일 17:00", ISO_1),
+            _candidate(0, "2027년 5월 11일 18:00", ISO_2),
+        ],
+    )
+
+    result = normalize_extraction(
+        _deadline_intermediate([(0, text, ISO_1), (0, text, ISO_2)]),
+        document_input,
+    )
+    assert "conflict" not in _date_types(result)
+    print("PASS: 같은 문단의 서로 다른 제출 의무는 충돌로 묶지 않음")
+
+    _expect_date_mismatch(
+        _conflict_result(0, text, [ISO_1, ISO_2]),
+        document_input,
+        "validator: 같은 문단의 다른 의무를 하나의 충돌로 묶으면 거부",
+    )
+
+
+def test_multi_round_sentence_is_not_heading():
+    """'1차 모집과 2차 모집은 ...' 같은 문장은 모집 차수 제목으로 보지 않는다."""
+    from ai.schedule_context import recruitment_round
+
+    document_input = _doc(["1차 모집과 2차 모집은 별도로 진행됩니다.", SAME_SENTENCE_1], [])
+    assert recruitment_round(document_input["paragraphs"], 1) is None
+    print("PASS: 차수가 여러 개인 문장은 제목으로 보지 않음")
+
+
+def _required_document_case(text, names):
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [{"text": text, "source_location": {"paragraph_index": 0}}],
+        "date_candidates": [],
+    }
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_documents"] = [
+        {
+            "item_status": "present",
+            "paragraph_index": 0,
+            "evidence_quote": text,
+            "source_value": text,
+            "normalized_value": {"name": name, "requiredness": "required"},
+            "review_reasons": [],
+            "review_note": None,
+        }
+        for name in names
+    ]
+    return normalize_extraction(intermediate, document_input), document_input
+
+
+def test_negated_obligation_not_required():
+    """리뷰 #2 후속: 인용 복구와 관계없이 부정 표현이 있으면 required로 확정하지 않는다."""
+    for text in (
+        "신분증은 제출하지 않아도 됩니다.",
+        "신분증은 제출해야 하는 서류가 아닙니다.",
+    ):
+        result, _ = _required_document_case(text, ["신분증"])
+        document = result["fields"]["required_documents"][0]
+
+        assert document["normalized_value"]["requiredness"] == "unknown", text
+        assert document["review_required"] is True, text
+        assert "normalization_uncertain" in document["review_reasons"], text
+
+    print("PASS: 정확히 인용된 부정 표현도 required로 확정하지 않음")
+
+    # 한 문장에 여러 서류가 있으면 서류별로 판단한다.
+    result, _ = _required_document_case(
+        "신분증은 제출해야 하고, 통장사본은 제출하지 않아도 됩니다.",
+        ["신분증", "통장사본"],
+    )
+    identity, bankbook = result["fields"]["required_documents"]
+
+    assert identity["normalized_value"]["requiredness"] == "required"
+    assert identity["review_required"] is False
+    assert bankbook["normalized_value"]["requiredness"] == "unknown"
+    print("PASS: 같은 문장의 서류별 제출 의무를 구분")
+
+
+def test_negated_obligation_gate_in_validator():
+    """어떤 경로로든 부정 표현 서류가 required로 남으면 validator가 거부한다."""
+    from ai.extraction_validator import validate_document_obligations
+
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["required_documents"] = [{
+        "item_id": "DOC-001",
+        "item_status": "present",
+        "source_location": {"paragraph_index": 0},
+        "normalized_value": {"name": "신분증", "requiredness": "required"},
+    }]
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [{
+            "text": "신분증은 제출해야 하는 서류가 아닙니다.",
+            "source_location": {"paragraph_index": 0},
+        }],
+    }
+
+    try:
+        validate_document_obligations(result, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "DOCUMENT_OBLIGATION_MISMATCH"
+        print("PASS: 부정 표현 서류의 required를 validator가 거부")
+    else:
+        raise AssertionError("부정 표현 서류가 required로 통과했습니다.")
+
+
+def test_quote_repair_skips_negated_obligation():
+    """'제출해야 하는 서류가 아닙니다'는 복구 경로에서 의무 근거로 보지 않는다."""
+    from ai.gemini_extractor import repair_document_quotes
+
+    paragraph = "신분증은 제출해야 하는 서류가 아닙니다."
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [{"text": paragraph, "source_location": {"paragraph_index": 0}}],
+        "date_candidates": [],
+    }
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_documents"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "evidence_quote": "신분증은 제출해야 하는 서류가 아닙다.",  # 한 글자 오탈자
+        "source_value": "신분증",
+        "normalized_value": {"name": "신분증", "requiredness": "required"},
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    repair_document_quotes(intermediate, document_input)
+    assert intermediate["fields"]["required_documents"][0]["evidence_quote"] != paragraph
+
+    result = normalize_extraction(intermediate, document_input)
+    document = result["fields"]["required_documents"][0]
+    assert document["normalized_value"]["requiredness"] != "required"
+    assert document["review_required"] is True
+    print("PASS: 부정 표현 문장은 required 근거로 복구하지 않음")
+
+def _application_method_case(extra):
+    text = "신청자는 https://example.org/apply 에서 온라인으로 신청합니다."
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [{"text": text, "source_location": {"paragraph_index": 0}}],
+        "date_candidates": [],
+    }
+    normalized = {
+        "channel": "online",
+        "endpoint": "https://example.org/apply",
+        "actor": "신청자",
+    }
+    normalized.update(extra)
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["application_methods"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "evidence_quote": text,
+        "source_value": text,
+        "normalized_value": normalized,
+        "review_reasons": [],
+        "review_note": None,
+    }]
+    return intermediate, document_input
+
+
+def test_unknown_null_field_dropped():
+    """실제 응답 재현: 스키마에 없는 속성이 null이면 제거한다."""
+    intermediate, document_input = _application_method_case({"restrictions": None})
+    result = normalize_extraction(intermediate, document_input)
+    normalized = result["fields"]["application_methods"][0]["normalized_value"]
+
+    assert "restrictions" not in normalized
+    assert sorted(normalized) == [
+        "actor", "channel", "endpoint", "notes", "prohibited_channels",
+    ]
+    print("PASS: 스키마에 없는 null 속성 제거")
+
+
+def test_unknown_field_with_value_rejected():
+    """스키마에 없는 속성에 값이 있으면 버리지 않고 속성 이름을 밝혀 실패한다."""
+    intermediate, document_input = _application_method_case(
+        {"restrictions": "방문 접수 불가"}
+    )
+
+    try:
+        normalize_extraction(intermediate, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "UNEXPECTED_FIELD"
+        assert "restrictions" in str(exc)
+        print("PASS: 값이 있는 미정의 속성은 이름을 밝혀 거부")
+    else:
+        raise AssertionError("스키마에 없는 속성이 통과했습니다.")
+def test_null_array_fields_become_empty():
+    """실제 응답 재현: 배열 속성에 null이 오면 빈 배열로 바꾼다."""
+    intermediate, document_input = _application_method_case(
+        {"prohibited_channels": None, "notes": None}
+    )
+    result = normalize_extraction(intermediate, document_input)
+    normalized = result["fields"]["application_methods"][0]["normalized_value"]
+
+    assert normalized["prohibited_channels"] == []
+    assert normalized["notes"] is None   # 문자열 속성의 null은 그대로
+    print("PASS: 배열 속성의 null을 빈 배열로 변환")
+RELATIVE_SENTENCE = "선정자는 선정 통보 후 5일 이내에 참여 의사를 확인해야 합니다."
+RELATIVE_VALUE = {
+    "date_type": "relative_deadline",
+    "start_iso": None,
+    "end_iso": None,
+    "timezone": None,
+    "precision": "date",
+    "conflict_values": [],
+    "relative_to_event": "선정 통보",
+    "offset_value": 5,
+    "offset_unit": "day",
+    "boundary": "within",
+    "notes": None,
+}
+
+
+def _relative_document():
+    return {
+        "document_complete": True,
+        "paragraphs": [
+            {"text": "제목", "source_location": {"paragraph_index": 0}},
+            {"text": RELATIVE_SENTENCE, "source_location": {"paragraph_index": 1}},
+        ],
+        "date_candidates": [{
+            "source_text": "선정 통보 후 5일 이내",
+            "source_location": {"paragraph_index": 1},
+            "normalized_value": dict(RELATIVE_VALUE),
+        }],
+    }
+
+
+def _relative_core():
+    return {key: RELATIVE_VALUE[key] for key in ("date_type", "start_iso", "end_iso", "precision")}
+
+
+def test_missing_deadline_completed_from_action():
+    """실제 응답 재현: 행동에만 상대기한을 넣고 마감 목록에서 빠뜨리면 보완한다."""
+    from ai.extraction_validator import validate_cross_field_consistency, validate_date_candidates
+
+    document_input = _relative_document()
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_actions"] = [{
+        "item_status": "present",
+        "paragraph_index": 1,
+        "evidence_quote": RELATIVE_SENTENCE,
+        "source_value": RELATIVE_SENTENCE,
+        "normalized_value": {
+            "action": "참여 의사 확인",
+            "timing_relation": "after_selection",
+            "due_date": _relative_core(),
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    result = normalize_extraction(intermediate, document_input)
+    deadlines = result["fields"]["final_deadlines"]
+
+    assert len(deadlines) == 1 and deadlines[0]["item_status"] == "present"
+    assert deadlines[0]["normalized_value"]["date_type"] == "relative_deadline"
+    assert deadlines[0]["review_required"] is True
+    assert "normalization_uncertain" in deadlines[0]["review_reasons"]
+
+    action = result["fields"]["required_actions"][0]
+    assert action["normalized_value"]["dependency_item_ids"] == [deadlines[0]["item_id"]]
+
+    validate_cross_field_consistency(result)
+    validate_date_candidates(result, document_input)
+    print("PASS: 행동에만 있는 기한으로 마감 항목을 보완하고 검토 표시")
+
+
+def test_deadline_linked_by_same_date():
+    """인용문이 서로 포함되지 않아도 같은 문단의 같은 날짜면 연결한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
+
+    def item(quote, normalized):
+        return {
+            "item_status": "present",
+            "paragraph_index": 1,
+            "evidence_quote": quote,
+            "source_value": quote,
+            "normalized_value": normalized,
+            "review_reasons": [],
+            "review_note": None,
+        }
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [
+        item("선정자는 선정 통보 후 5일 이내에", _relative_core()),
+    ]
+    intermediate["fields"]["required_actions"] = [
+        item(
+            "선정 통보 후 5일 이내에 참여 의사를 확인해야 합니다",
+            {"action": "참여 의사 확인", "timing_relation": "unknown", "due_date": _relative_core()},
+        ),
+    ]
+
+    result = normalize_extraction(intermediate, _relative_document())
+
+    assert len(result["fields"]["final_deadlines"]) == 1   # 중복 보완 없음
+    assert result["fields"]["required_actions"][0]["normalized_value"]["dependency_item_ids"] == ["DL-001"]
+    validate_cross_field_consistency(result)
+    print("PASS: 같은 문단의 같은 날짜로 마감 연결")
+REFERENCED_DEADLINE = "신청서 제출 마감: 2027년 5월 10일 17:00"
+
+
+def _referenced_deadline_case(action_text, texts, deadline_index):
+    """실행사항(문단 1)과 다른 문단의 마감으로 구성된 문서를 만든다."""
+    date_value = {
+        "date_type": "exact_datetime",
+        "start_iso": ISO_1,
+        "end_iso": ISO_1,
+        "timezone": "Asia/Seoul",
+        "precision": "minute",
+        "conflict_values": [],
+        "relative_to_event": None,
+        "offset_value": None,
+        "offset_unit": None,
+        "boundary": None,
+        "notes": None,
+    }
+    core = {key: date_value[key] for key in ("date_type", "start_iso", "end_iso", "precision")}
+
+    document_input = {
+        "document_complete": True,
+        "paragraphs": [
+            {"text": text, "source_location": {"paragraph_index": i}}
+            for i, text in enumerate(texts)
+        ],
+        "date_candidates": [{
+            "source_text": "2027년 5월 10일 17:00",
+            "source_location": {"paragraph_index": deadline_index},
+            "normalized_value": date_value,
+        }],
+    }
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [{
+        "item_status": "present",
+        "paragraph_index": deadline_index,
+        "evidence_quote": REFERENCED_DEADLINE,
+        "source_value": REFERENCED_DEADLINE,
+        "normalized_value": dict(core),
+        "review_reasons": [],
+        "review_note": None,
+    }]
+    intermediate["fields"]["required_actions"] = [{
+        "item_status": "present",
+        "paragraph_index": 1,
+        "evidence_quote": action_text,
+        "source_value": action_text,
+        "normalized_value": {
+            "action": "신청서 제출",
+            "timing_relation": "unknown",
+            "due_date": dict(core),
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+    return intermediate, document_input
+
+
+def test_explicitly_referenced_deadline_linked():
+    """리뷰 #5 후속: '아래 일정 항목을 따릅니다'가 가리키는 다음 문단의 마감은 연결한다."""
+    from ai.extraction_validator import validate_cross_field_consistency, validate_date_candidates
+
+    action_text = "신청자는 신청서를 제출해야 합니다. 제출 기한은 아래 일정 항목을 따릅니다."
+    intermediate, document_input = _referenced_deadline_case(
+        action_text, ["제목", action_text, REFERENCED_DEADLINE], deadline_index=2,
+    )
+
+    result = normalize_extraction(intermediate, document_input)
+    action = result["fields"]["required_actions"][0]
+
+    assert action["normalized_value"]["dependency_item_ids"] == ["DL-001"]
+    assert len(result["fields"]["final_deadlines"]) == 1   # 중복 보완 없음
+    validate_cross_field_consistency(result)
+    validate_date_candidates(result, document_input)
+    print("PASS: 명시적으로 참조한 다음 문단의 마감 연결")
+
+
+def test_reference_direction_must_match():
+    """'위 일정'이라고 했는데 마감이 아래 문단에 있으면 연결하지 않는다."""
+    action_text = "제출 기한은 위 일정을 따릅니다."
+    intermediate, document_input = _referenced_deadline_case(
+        action_text, ["제목", action_text, REFERENCED_DEADLINE], deadline_index=2,
+    )
+
+    try:
+        normalize_extraction(intermediate, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "UNVERIFIED_DATE_CANDIDATE"
+        print("PASS: 참조 방향과 다른 문단의 마감은 거부")
+    else:
+        raise AssertionError("참조 방향이 다른 마감이 due_date로 허용되었습니다.")
+
+
+def test_non_reference_words_not_treated_as_reference():
+    """'상위 항목' 같은 단어는 참조 표현으로 보지 않는다."""
+    from ai.schedule_context import referenced_paragraphs
+
+    paragraphs = [{"text": t} for t in ["상위 항목을 참고하세요.", "가", "나"]]
+    assert referenced_paragraphs(paragraphs, 0) == []
+    print("PASS: '상위 항목'은 참조 표현으로 보지 않음")
+def _item(index, quote, normalized, status="present", reasons=None, note=None):
+    return {
+        "item_status": status,
+        "paragraph_index": index,
+        "evidence_quote": quote,
+        "source_value": quote,
+        "normalized_value": normalized,
+        "review_reasons": reasons or [],
+        "review_note": note,
+    }
+
+
+def _exact(iso):
+    return {"date_type": "exact_datetime", "start_iso": iso, "end_iso": iso, "precision": "minute"}
+
+
+def test_dependencies_in_multi_obligation_paragraph():
+    """리뷰 #11 후속: 같은 문단의 서로 다른 의무는 각자의 서류·마감과만 연결한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
+
+    text = "신청서는 2027년 5월 10일 17:00까지, 추천서는 2027년 5월 11일 18:00까지 제출해야 합니다."
+    document_input = _doc(
+        ["제목", text],
+        [
+            _candidate(1, "2027년 5월 10일 17:00", ISO_1),
+            _candidate(1, "2027년 5월 11일 18:00", ISO_2),
+        ],
+    )
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [
+        _item(1, text, _exact(ISO_1)),
+        _item(1, text, _exact(ISO_2)),
+    ]
+    intermediate["fields"]["required_documents"] = [
+        _item(1, text, {"name": "신청서", "requiredness": "required"}),
+        _item(1, text, {"name": "추천서", "requiredness": "required"}),
+    ]
+    intermediate["fields"]["required_actions"] = [
+        _item(1, text, {"action": "신청서 제출", "timing_relation": "unknown", "due_date": _exact(ISO_1)}),
+        _item(1, text, {"action": "추천서 제출", "timing_relation": "unknown", "due_date": _exact(ISO_2)}),
+    ]
+
+    result = normalize_extraction(intermediate, document_input)
+    dependencies = [
+        action["normalized_value"]["dependency_item_ids"]
+        for action in result["fields"]["required_actions"]
+    ]
+
+    assert dependencies == [["DOC-001", "DL-001"], ["DOC-002", "DL-002"]], dependencies
+    validate_cross_field_consistency(result)
+    print("PASS: 같은 문단의 서로 다른 의무를 각자의 서류·마감과 연결")
+
+
+def test_document_dependency_restored():
+    """리뷰 #11 후속: 기존 정상 예시처럼 서류 참조가 유지된다."""
+    text = "신청자는 2027년 3월 10일 17:00까지 신청서를 제출해야 합니다."
+    iso = "2027-03-10T17:00:00+09:00"
+    document_input = _doc(["제목", text], [_candidate(1, "2027년 3월 10일 17:00", iso)])
+
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [_item(1, text, _exact(iso))]
+    intermediate["fields"]["required_documents"] = [
+        _item(1, text, {"name": "신청서", "requiredness": "required"}),
+    ]
+    intermediate["fields"]["required_actions"] = [
+        _item(1, text, {"action": "신청서 제출", "timing_relation": "unknown", "due_date": _exact(iso)}),
+    ]
+
+    result = normalize_extraction(intermediate, document_input)
+    dependencies = result["fields"]["required_actions"][0]["normalized_value"]["dependency_item_ids"]
+
+    assert dependencies == ["DOC-001", "DL-001"], dependencies
+    print("PASS: 서류와 마감 참조 모두 유지")
+
+
+def test_document_dependency_uses_action_name():
+    """한 문장에 서류가 여러 개면 행동에 이름이 있는 서류만 연결한다."""
+    text = "신분증은 제출해야 하고, 통장사본은 제출하지 않아도 됩니다."
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_documents"] = [
+        _item(1, text, {"name": "신분증", "requiredness": "required"}),
+        _item(1, text, {"name": "통장사본", "requiredness": "optional"}),
+    ]
+    intermediate["fields"]["required_actions"] = [
+        _item(1, text, {"action": "신분증 제출", "timing_relation": "unknown"}),
+    ]
+
+    result = normalize_extraction(intermediate, _doc(["제목", text], []))
+    dependencies = result["fields"]["required_actions"][0]["normalized_value"]["dependency_item_ids"]
+
+    assert dependencies == ["DOC-001"], dependencies
+    print("PASS: 행동에 이름이 있는 서류만 연결")
+
+
+def test_unresolved_due_date_requires_review():
+    """리뷰 #10 후속: 기한이 언급됐지만 확정되지 않은 행동은 검토 대상이다."""
+    from ai.extraction_validator import validate_cross_field_consistency
+
+    text = "신청자는 6월 15일까지 참여 의사를 확인해야 합니다."
+    document_input = _doc(["제목", text], [])
+
+    # 1. 근거 부족 마감에 연결, 모델은 행동에 검토 사유를 쓰지 않음
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [
+        _item(
+            1, "6월 15일까지", None,
+            status="insufficient_evidence",
+            reasons=["evidence_insufficient", "date_incomplete"],
+            note="연도가 없어 마감일을 확정할 수 없습니다.",
+        ),
+    ]
+    intermediate["fields"]["required_actions"] = [
+        _item(1, text, {"action": "참여 의사 확인", "timing_relation": "unknown"}),
+    ]
+
+    result = normalize_extraction(intermediate, document_input)
+    action = result["fields"]["required_actions"][0]
+
+    assert action["normalized_value"]["due_date"] is None
+    assert action["review_required"] is True
+    assert {"evidence_insufficient", "date_incomplete"} <= set(action["review_reasons"])
+    assert action["review_note"]
+    validate_cross_field_consistency(result)
+    print("PASS: 근거 부족 마감에 연결된 행동은 검토 대상")
+
+    # 2. 마감 항목을 빠뜨렸어도 행동 인용문에 기한이 있으면 검토 대상
+    intermediate["fields"]["final_deadlines"] = []
+    result = normalize_extraction(intermediate, document_input)
+    assert result["fields"]["required_actions"][0]["review_required"] is True
+    print("PASS: 기한 표현이 있는 미확정 행동은 검토 대상")
+
+    # 3. 기한 언급이 없는 행동은 검토를 추가하지 않는다
+    plain = "신청자는 관련 증빙을 제출해야 합니다."
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_actions"] = [
+        _item(1, plain, {"action": "관련 증빙 제출", "timing_relation": "unknown"}),
+    ]
+    result = normalize_extraction(intermediate, _doc(["제목", plain], []))
+    assert result["fields"]["required_actions"][0]["review_required"] is False
+    print("PASS: 기한 언급이 없는 행동에는 검토를 추가하지 않음")
+
+
+def test_unresolved_due_date_gate_in_validator():
+    """검토 표시 없이 근거 부족 마감에만 연결된 행동은 validator가 거부한다."""
+    from ai.extraction_validator import validate_cross_field_consistency
+
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["final_deadlines"] = [{
+        "item_id": "DL-001",
+        "item_status": "insufficient_evidence",
+        "normalized_value": None,
+    }]
+    result["fields"]["required_actions"] = [{
+        "item_id": "ACT-001",
+        "item_status": "present",
+        "review_required": False,
+        "normalized_value": {"due_date": None, "dependency_item_ids": ["DL-001"]},
+    }]
+
+    try:
+        validate_cross_field_consistency(result)
+    except OutputValidationError as exc:
+        assert exc.reason == "CROSS_FIELD_INCONSISTENT"
+        print("PASS: 미확정 기한 행동의 검토 누락을 validator가 거부")
+    else:
+        raise AssertionError("검토 표시 없는 미확정 기한 행동이 통과했습니다.")
+    
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
@@ -1620,3 +2227,22 @@ if __name__ == "__main__":
     test_due_date_from_other_paragraph_rejected()
     test_conflict_without_values_recovered_from_candidates()
     test_model_dependency_ids_replaced_by_python()
+    test_round_heading_with_suffix_not_conflict()
+    test_same_paragraph_different_obligations_not_conflict()
+    test_multi_round_sentence_is_not_heading()
+    test_negated_obligation_not_required()
+    test_negated_obligation_gate_in_validator()
+    test_quote_repair_skips_negated_obligation()
+    test_unknown_null_field_dropped()
+    test_unknown_field_with_value_rejected()
+    test_null_array_fields_become_empty()
+    test_missing_deadline_completed_from_action()
+    test_deadline_linked_by_same_date()
+    test_explicitly_referenced_deadline_linked()
+    test_reference_direction_must_match()
+    test_non_reference_words_not_treated_as_reference()
+    test_dependencies_in_multi_obligation_paragraph()
+    test_document_dependency_restored()
+    test_document_dependency_uses_action_name()
+    test_unresolved_due_date_requires_review()
+    test_unresolved_due_date_gate_in_validator()

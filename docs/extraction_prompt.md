@@ -59,6 +59,8 @@ periods / final_deadlines:
 
 required_documents:
   name, requiredness
+  requiredness 허용값: required, conditional, optional, unknown
+  이 네 값 외의 값(not_required, none 등)은 사용하지 않는다.
 
 application_methods:
   channel
@@ -69,11 +71,42 @@ required_actions:
 선택 속성은 원문에서 확인되는 경우에만 작성한다.
 확인되지 않은 값은 추측하지 않고 null 또는 기본값 처리 대상으로 둔다.
 
+normalized_value에 쓸 수 있는 속성은 아래 목록이 전부다.
+이 목록에 없는 속성 이름(restrictions, url, description 등)을
+만들지 않는다. 스키마에 없는 속성은 검증에서 거부된다.
+모든 속성을 다 쓸 필요는 없다. 원문에서 확인되는 속성만 쓴다.
+배열 속성(exceptions, conflict_values, accepted_formats,
+document_medium, prohibited_channels)은 값이 없으면 null이 아니라
+빈 배열 []로 쓰거나 생략한다.
+
+eligibility_conditions:
+  subject, attribute, comparator, value, unit, condition, exceptions
+periods / final_deadlines / required_actions.due_date:
+  date_type, start_iso, end_iso, timezone, precision, conflict_values,
+  relative_to_event, offset_value, offset_unit, boundary, notes
+required_documents:
+  name, requiredness, condition, alternative_group_id,
+  alternative_set_operator, alternative_bundle_id, bundle_operator,
+  alternative_clause_id, clause_operator, accepted_formats,
+  preferred_format, document_medium, issuer, recency_requirement
+application_methods:
+  channel, endpoint, actor, prohibited_channels, notes
+required_actions:
+  action, actor, timing_relation, due_date, mandatory, condition, notes
+
 [3. 원문 근거 및 추출 규칙]
 
 - evidence_quote는 paragraph_index가 가리키는 문단의
   text에 정확히 포함된 연속 문자열이어야 한다.
 - 인용문을 수정, 요약, 재작성하지 않는다.
+- 인용문에 말줄임표(... 또는 …)를 넣지 않는다.
+  떨어진 구간을 이어 붙이지 않는다.
+  필요한 표현이 한 문장에 흩어져 있으면 그 문장 전체를
+  연속된 그대로 인용한다.
+
+  예시: "신청서는 2027년 5월 10일 17:00까지, 추천서는 2027년 5월 11일 18:00까지 제출해야 합니다."
+  잘못된 인용: "신청서는 2027년 5월 10일 17:00까지... 제출해야 합니다."
+  올바른 인용: 문장 전체를 그대로 인용한다.
 - 인용문은 항목의 의미를 직접 뒷받침해야 한다.
 - 서로 다른 행동은 각각 독립된 항목으로 추출한다.
 - 원문에 없는 날짜, 서류, 행동, 자격 조건을 생성하지 않는다.
@@ -83,7 +116,8 @@ required_actions:
   마감만 넣는다. 선정 결과 발표일, 행사일, 활동 시작일처럼
   신청자의 행동 기한이 아닌 날짜는 final_deadlines에 넣지 않는다.
 - 서류의 필수·조건부·선택 여부와 대체 관계를 보존한다.
-- 신청 방법의 채널, URL, 제한 조건을 구분한다.
+- 신청 방법의 채널(channel), URL(endpoint), 금지된 채널(prohibited_channels),
+  그 밖의 제한 조건(notes)을 구분한다.
 - 동일 대상의 상충 기한은 임의로 하나를 선택하지 않는다.
 - 다른 모집 차수나 다른 섹션의 날짜를 충돌로 취급하지 않는다.
 
@@ -273,6 +307,12 @@ required_actions:
   normalization_uncertain)를 넣고 review_note에 기한이 확정되지
   않았다고 쓴다.
 - 연결된 final_deadlines와 다른 날짜를 생성하지 않는다.
+- 실행사항 문단이 "제출 기한은 아래 일정 항목을 따릅니다"처럼
+  다른 문단의 일정을 명시적으로 가리키면, 가리킨 문단의 마감을
+  final_deadlines에 그 문단의 인용으로 추출하고, 실행사항의
+  due_date에는 같은 날짜를 쓴다. 실행사항의 evidence_quote는
+  참조 표현이 있는 실행사항 문단에서 인용한다.
+  명시적 참조 표현 없이 다른 문단의 날짜를 due_date로 가져오지 않는다.
 
 [4-5. 검토 사유와 설명]
 
@@ -296,6 +336,14 @@ required_actions의 상태는 행동 자체가
 - insufficient_evidence이면 normalized_value=null이다.
 - 하나의 문장에 여러 행동이 있으면 각각 추출한다.
 - 행동에 완료 기한이 있으면 final_deadlines에도 추출한다.
+  due_date만 쓰고 final_deadlines를 빠뜨리지 않는다.
+
+  예시: "선정자는 선정 통보 후 5일 이내에 참여 의사를 확인해야 합니다."
+  final_deadlines: 이 문장을 인용하고 relative_deadline
+    (relative_to_event="선정 통보", offset_value=5,
+     offset_unit="day", boundary="within")
+  required_actions: 같은 문장을 인용하고 action="참여 의사 확인",
+    timing_relation="after_selection", due_date에 같은 relative_deadline
 - 행동의 due_date를 확정할 수 없으면 임의의 날짜를 생성하지 않는다.
 
 [서류의 대체 관계]
@@ -388,6 +436,17 @@ mandatory는 의무가 명시되면 true,
 선택 사항이 명시되면 false,
 판단할 수 없으면 null이다.
 
+서류의 requiredness는 그 서류명이 나오는 절의 표현으로 판단한다.
+"제출하지 않아도 됩니다", "제출해야 하는 서류가 아닙니다",
+"필수 서류가 아닙니다", "생략할 수 있습니다"처럼 제출 의무를
+부정하거나 면제하는 표현이 있으면 required로 표시하지 않는다.
+이때 requiredness는 optional을 사용한다.
+제출 여부를 판단할 수 없으면 unknown을 사용하고 검토 사유를 남긴다.
+
+예시: "신분증은 제출해야 하고, 통장사본은 제출하지 않아도 됩니다."
+  신분증: requiredness="required"
+  통장사본: requiredness="optional"
+
 [6. 허용값 및 항목 연결]
 
 application_methods.channel 허용값:
@@ -415,8 +474,10 @@ recurring, conditional, unknown
 - 관련 마감일과 제출 서류는 각각 해당 필드에 추출한다.
 - 실행사항의 evidence_quote에는 연결 근거가 되는
   원문 표현을 가능한 한 함께 포함한다.
-- Python은 원문 위치와 인용 근거를 바탕으로
-  연결 가능한 항목만 참조한다.
+- Python은 원문 위치와 인용 근거를 바탕으로 마감일과 제출 서류를
+  연결 가능한 항목만 참조한다. 한 문장에 여러 서류·마감이 있으면
+  행동(action)에 서류 이름을, due_date에 해당 날짜를 정확히 써야
+  올바른 항목과 연결된다.
 - 연결 근거가 부족하면 임의로 연결하지 않는다.
 - 참조 관계가 있다는 이유로 불확실한 값을 확정하지 않는다.
 
@@ -433,7 +494,9 @@ recurring, conditional, unknown
 
 1. fields 아래 6개 배열이 모두 존재하는가?
 2. 모든 항목이 지정된 구조와 허용값을 따르는가?
+   (requiredness, channel, timing_relation, date_type, review_reasons)
 3. evidence_quote가 실제 문단에 존재하고 의미를 뒷받침하는가?
+   말줄임표나 이어 붙인 구간 없이 원문 그대로인가?
 4. 불확실한 날짜·행동·서류를 임의로 확정하지 않았는가?
    자리표시 연도(0000 등)를 쓰지 않았는가?
 5. time_unspecified, ambiguous, conflict 항목과 그런 due_date를

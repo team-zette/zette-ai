@@ -12,8 +12,10 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema.exceptions import best_match
 
 from evaluation.validators.validation_helpers import lint_answer
+from ai.document_obligation import supports_required
 from ai.extraction_errors import (
     EmptyResponseError,
     ExecutionTimeoutError,
@@ -181,6 +183,23 @@ def load_output_schema():
 # 5. JSON 스키마 및 의미 규칙 검증
 # =========================================================
 
+def _describe_schema_error(error):
+    """스키마 오류를 '위치: 검사 종류 (실제 원인)' 형태로 설명한다.
+
+    anyOf처럼 하위 조건이 있는 오류는 가장 관련 있는 하위 오류의
+    속성 위치와 메시지를 함께 보여준다. 원문 값은 길이를 제한한다.
+    """
+    location = ".".join(map(str, error.path))
+    line = f"- {location}: {error.validator}"
+
+    if error.context:
+        cause = best_match(error.context)
+        cause_location = ".".join(map(str, cause.path)) or "(객체)"
+        line += f" ({cause_location}: {cause.message[:120]})"
+
+    return line
+
+
 def validate_extraction_result(result):
     extraction_schema = load_output_schema()
 
@@ -196,7 +215,7 @@ def validate_extraction_result(result):
 
     if validation_errors:
         details = "\n".join(
-            f"- {'.'.join(map(str, error.path))}: {error.validator}"
+            _describe_schema_error(error)
             for error in validation_errors[:10]
         )
 
@@ -648,19 +667,12 @@ def repair_document_quotes(intermediate, document_input):
         requiredness = normalized.get("requiredness")
 
         # 필수 서류인 경우 제출 의무의 근거도 확인한다.
-        if requiredness == "required":
-            obligation_markers = (
-                "제출해야",
-                "제출하여야",
-                "제출 필수",
-                "필수 제출",
-            )
-
-            if not any(
-                marker in paragraph
-                for marker in obligation_markers
-            ):
-                continue
+        # '제출해야 하는 서류가 아닙니다'처럼 부정 표현이 있으면 복구하지 않는다.
+        if requiredness == "required" and not supports_required(
+            paragraph,
+            document_name,
+        ):
+            continue
 
         # 실제 문단으로 교체한다.
         old_quote = item["evidence_quote"]

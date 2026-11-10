@@ -17,7 +17,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ai.extraction_errors import ExtractionInputError, OutputValidationError
-from ai.schedule_context import classify_conflict_dates, obligation_key
+from ai.document_obligation import contradicts_required
+from ai.schedule_context import (
+    classify_conflict_dates,
+    obligation_key,
+    referenced_paragraphs,
+)
 from ai.text_utils import locate_text
 
 
@@ -211,6 +216,52 @@ URL_PATTERN = re.compile(
 # 3. 날짜 정규화
 # =========================================================
 
+def _allowed_keys(field: str) -> set[str]:
+    """필드의 normalized_value에 허용되는 속성 (결과 스키마와 동일)."""
+    return set(REQUIRED_MEANING[field]) | set(DEFAULTS[field])
+
+
+def _fill_defaults(value: dict, defaults: dict) -> dict:
+    """빠진 선택 속성에 기본값을 채운다.
+
+    배열 속성에 null이 들어오면 '해당 없음'이므로 빈 배열로 바꾼다.
+    (스키마는 배열 속성에 null을 허용하지 않는다.)
+    """
+    for key, default in defaults.items():
+        if key not in value:
+            value[key] = deepcopy(default)
+        elif value[key] is None and isinstance(default, list):
+            value[key] = []
+
+    return value
+
+
+def _drop_unknown_keys(value: dict, allowed: set[str], label: str) -> dict:
+    """스키마에 없는 속성을 처리한다.
+
+    값이 null이면 정보가 없으므로 제거한다.
+    값이 있으면 다른 속성에 들어가야 할 정보일 수 있으므로
+    버리지 않고 어떤 속성인지 밝혀 실패한다.
+    """
+    unknown = [key for key in value if key not in allowed]
+
+    for key in unknown:
+        if value[key] is None:
+            value.pop(key)
+            logger.info("%s: 스키마에 없는 null 속성 %s 제거", label, key)
+
+    remaining = sorted(key for key in value if key not in allowed)
+
+    if remaining:
+        raise OutputValidationError(
+            f"{label}: 스키마에 없는 속성이 있습니다: {remaining}. "
+            f"허용 속성: {sorted(allowed)}",
+            reason="UNEXPECTED_FIELD",
+        )
+
+    return value
+
+
 def _normalize_date(value: Any, label: str) -> dict:
     """날짜 필수 속성을 확인하고 기본값을 채운다.
 
@@ -258,10 +309,9 @@ def _normalize_date(value: Any, label: str) -> dict:
                 reason="EXACT_DATE_WITHOUT_ISO",
             )
 
-    for key, default in DATE_DEFAULTS.items():
-        value.setdefault(key, deepcopy(default))
+    _fill_defaults(value, DATE_DEFAULTS)
 
-    return value
+    return _drop_unknown_keys(value, _allowed_keys("final_deadlines"), label)
 
 
 # =========================================================
@@ -274,11 +324,15 @@ def _align_date_with_candidates(
     paragraph_index: int,
     document_input: dict,
     label: str,
+    referenced: tuple | list = (),
 ) -> dict:
     """날짜와 원문 위치가 일치하는 후보의 시간대를 사용한다.
 
     후보와 날짜의 핵심 값이 모두 일치할 때만 보완한다.
     일치하지 않는 날짜를 임의로 변경하지 않는다.
+
+    referenced: 항목 문단이 '아래 일정 항목을 따릅니다'처럼 명시적으로
+    참조하는 다른 문단. 그 문단에 실제로 있는 후보도 근거로 인정한다.
     """
     value = deepcopy(value)
 
@@ -299,18 +353,35 @@ def _align_date_with_candidates(
         if not isinstance(location, dict):
             continue
 
-        if location.get("paragraph_index") != paragraph_index:
-            continue
-
+        candidate_index = location.get("paragraph_index")
         source_text = candidate.get("source_text", "")
 
         if not isinstance(source_text, str) or not source_text:
             continue
 
-        if (
-            source_text not in evidence_quote
-            and evidence_quote not in source_text
-        ):
+        if candidate_index == paragraph_index:
+            # 같은 문단: 후보 원문과 인용문이 겹쳐야 한다.
+            if (
+                source_text not in evidence_quote
+                and evidence_quote not in source_text
+            ):
+                continue
+
+        elif candidate_index in referenced:
+            # 명시적으로 참조한 문단: 후보 원문이 그 문단에 실제로 있어야 한다.
+            paragraphs = document_input.get("paragraphs", [])
+            referenced_text = (
+                paragraphs[candidate_index].get("text", "")
+                if isinstance(candidate_index, int)
+                and 0 <= candidate_index < len(paragraphs)
+                and isinstance(paragraphs[candidate_index], dict)
+                else ""
+            )
+
+            if source_text not in referenced_text:
+                continue
+
+        else:
             continue
 
         expected = candidate.get("normalized_value", {})
@@ -570,8 +641,9 @@ def _normalize_value(
                 reason="MISSING_MEANING_KEY",
             )
 
-    for key, default in DEFAULTS[field].items():
-        value.setdefault(key, deepcopy(default))
+    _fill_defaults(value, DEFAULTS[field])
+
+    value = _drop_unknown_keys(value, _allowed_keys(field), label)
 
     # 자격 조건 비교 연산자 정규화
     if field == "eligibility_conditions":
@@ -579,11 +651,6 @@ def _normalize_value(
 
         if comparator in COMPARATOR_ALIASES:
             value["comparator"] = COMPARATOR_ALIASES[comparator]
-
-    # 신청 방법의 불필요한 null 속성 제거
-    elif field == "application_methods":
-        if value.get("description") is None:
-            value.pop("description", None)
 
     if field in ("periods", "final_deadlines"):
         value = _normalize_date(value, label)
@@ -634,16 +701,231 @@ def _document_scope() -> dict:
 # 9. 마감일과 실행사항 연결
 # =========================================================
 
-def _link_deadline_dependencies(output: dict) -> None:
-    """같은 문단의 마감일을 실행사항의 dependency_item_ids에 연결한다.
+# 실행사항의 due_date로 마감 항목을 보완할 수 있는 날짜 유형
+# (ambiguous·conflict는 별도의 검토·충돌 처리가 필요하므로 보완하지 않는다.)
+COMPLETABLE_DATE_TYPES = {
+    "exact_date",
+    "exact_datetime",
+    "date_range",
+    "time_unspecified",
+    "relative_deadline",
+}
+
+DATE_IDENTITY_KEYS = (
+    "date_type",
+    "start_iso",
+    "end_iso",
+    "timezone",
+    "precision",
+    "relative_to_event",
+    "offset_value",
+    "offset_unit",
+    "boundary",
+)
+
+
+def _same_date(first: Any, second: Any) -> bool:
+    """두 날짜 정규화 값이 같은 날짜를 가리키는지 확인한다."""
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return False
+
+    return all(first.get(key) == second.get(key) for key in DATE_IDENTITY_KEYS)
+
+
+def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
+    """실행사항의 due_date가 있는데 그 문단에 마감 항목이 없으면 보완한다.
+
+    due_date는 이미 실행사항 문단의 날짜 후보와 대조를 통과한 값이다.
+    원문 근거가 있는 기한을 모델이 마감 목록에서 빠뜨린 경우이므로
+    같은 인용문으로 마감 항목을 만들고, 자동 보완 사실을 검토 사유로 남긴다.
+    같은 문단이나 명시적으로 참조한 문단에 이미 마감 항목이 있으면
+    (날짜가 달라도) 보완하지 않는다.
+    """
+    fields = output["fields"]
+    existing = [
+        item for item in fields["final_deadlines"]
+        if item["item_status"] != "not_found"
+    ]
+    covered = {
+        item["source_location"].get("paragraph_index") for item in existing
+    }
+    added = []
+
+    for action in fields["required_actions"]:
+        if action["item_status"] != "present":
+            continue
+
+        normalized = action.get("normalized_value")
+        due_date = normalized.get("due_date") if isinstance(normalized, dict) else None
+
+        if (
+            not isinstance(due_date, dict)
+            or due_date.get("date_type") not in COMPLETABLE_DATE_TYPES
+        ):
+            continue
+
+        paragraph_index = action["source_location"].get("paragraph_index")
+
+        if paragraph_index in covered or covered.intersection(
+            referenced_paragraphs(paragraphs, paragraph_index)
+        ):
+            continue
+
+        reasons = ["normalization_uncertain"]
+
+        if due_date.get("date_type") == "time_unspecified":
+            reasons.append("date_incomplete")
+
+        added.append({
+            "item_id": None,
+            "item_status": "present",
+            "source_value": action["evidence_quote"],
+            "normalized_value": deepcopy(due_date),
+            "evidence_quote": action["evidence_quote"],
+            "source_location": deepcopy(action["source_location"]),
+            "review_required": True,
+            "review_reasons": reasons,
+            "review_note": (
+                "실행사항의 기한을 근거로 마감 항목을 자동으로 보완함. "
+                "마감 대상이 맞는지 확인이 필요함."
+            ),
+        })
+        covered.add(paragraph_index)
+        logger.info(
+            "실행사항 기한으로 마감 항목 보완 (paragraph_index=%s)",
+            paragraph_index,
+        )
+
+    if not added:
+        return
+
+    for number, item in enumerate(added, start=len(existing) + 1):
+        item["item_id"] = f"DL-{number:03d}"
+
+    # 마감이 하나도 없어서 not_found만 있던 경우에는 not_found를 대체한다.
+    fields["final_deadlines"] = existing + added
+
+
+def _quote_linked(first: Any, second: Any) -> bool:
+    """두 인용문 중 하나가 다른 하나에 포함되면 True."""
+    if not isinstance(first, str) or not isinstance(second, str):
+        return False
+
+    return (
+        locate_text(first, second) is not None
+        or locate_text(second, first) is not None
+    )
+
+
+def _paragraph_of(item: dict):
+    location = item.get("source_location")
+    return location.get("paragraph_index") if isinstance(location, dict) else None
+
+
+def _linked_deadline_ids(action: dict, deadlines: list, paragraphs: list) -> list[str]:
+    """실행사항과 원문 근거로 연결되는 마감 항목 ID를 찾는다.
+
+    - 같은 문단에 마감이 하나뿐이면: 인용문이 겹치거나 날짜가 due_date와 같을 때
+    - 같은 문단에 마감이 여러 개면(서로 다른 제출 의무가 섞인 문단):
+      due_date가 있으면 날짜가 같은 마감만, 없으면 인용문이 겹치는 마감이
+      정확히 하나일 때만 연결한다. 판단할 수 없으면 연결하지 않는다.
+    - 실행사항 문단이 명시적으로 참조한 문단: 날짜가 due_date와 같을 때
+    """
+    normalized = action["normalized_value"]
+    due_date = normalized.get("due_date")
+    action_paragraph = _paragraph_of(action)
+    references = referenced_paragraphs(paragraphs, action_paragraph)
+
+    usable = [
+        deadline for deadline in deadlines
+        if deadline["item_status"] != "not_found" and deadline.get("source_value")
+    ]
+    same_paragraph = [d for d in usable if _paragraph_of(d) == action_paragraph]
+
+    if len(same_paragraph) <= 1:
+        linked = [
+            d for d in same_paragraph
+            if _quote_linked(action["evidence_quote"], d["source_value"])
+            or _same_date(d.get("normalized_value"), due_date)
+        ]
+    elif due_date is not None:
+        linked = [
+            d for d in same_paragraph
+            if _same_date(d.get("normalized_value"), due_date)
+        ]
+    else:
+        overlapping = [
+            d for d in same_paragraph
+            if _quote_linked(action["evidence_quote"], d["source_value"])
+        ]
+        linked = overlapping if len(overlapping) == 1 else []
+
+    linked += [
+        d for d in usable
+        if _paragraph_of(d) in references
+        and _same_date(d.get("normalized_value"), due_date)
+    ]
+
+    return list(dict.fromkeys(d["item_id"] for d in linked))
+
+
+def _document_key(document: dict):
+    """서류를 원문에서 찾을 때 쓰는 이름. 이름이 없으면 원문 값을 쓴다."""
+    normalized = document.get("normalized_value")
+    name = normalized.get("name") if isinstance(normalized, dict) else None
+
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+
+    source_value = document.get("source_value")
+    return source_value.strip() if isinstance(source_value, str) and source_value.strip() else None
+
+
+def _linked_document_ids(action: dict, documents: list) -> list[str]:
+    """실행사항과 원문 근거로 연결되는 서류 항목 ID를 찾는다.
+
+    같은 문단에 있고 서류 이름이 실행사항의 인용문에 나와야 한다.
+    그런 서류가 여러 개면 실행사항의 행동(action)에 이름이 들어 있는
+    서류만 연결한다. ('신분증 제출' 행동에 같은 문장의 통장사본을
+    연결하지 않는다.) 행동에 어느 서류 이름도 없으면 모두 연결한다.
+    """
+    action_text = action["normalized_value"].get("action") or ""
+    quote = action.get("evidence_quote") or ""
+    action_paragraph = _paragraph_of(action)
+
+    candidates = []
+
+    for document in documents:
+        if document["item_status"] == "not_found":
+            continue
+
+        key = _document_key(document)
+
+        if (
+            key
+            and _paragraph_of(document) == action_paragraph
+            and locate_text(quote, key) is not None
+        ):
+            candidates.append((document, key))
+
+    if len(candidates) > 1:
+        named = [(d, key) for d, key in candidates if key in action_text]
+        if named:
+            candidates = named
+
+    return list(dict.fromkeys(d["item_id"] for d, _ in candidates))
+
+
+def _link_deadline_dependencies(output: dict, paragraphs: list) -> None:
+    """실행사항의 dependency_item_ids를 서류·마감 항목과 연결한다.
 
     최종 item_id가 정해진 뒤에 Python이 연결하므로 모델이 ID를
     미리 예측할 필요가 없다. 모델이 넣은 연결은 사용하지 않고
-    원문 위치와 인용 근거로 다시 계산한다.
+    원문 위치와 근거로 다시 계산한다. 서류 ID를 먼저, 마감 ID를 뒤에 둔다.
     """
-    deadlines = output["fields"]["final_deadlines"]
+    fields = output["fields"]
 
-    for action in output["fields"]["required_actions"]:
+    for action in fields["required_actions"]:
         if action["item_status"] != "present":
             continue
 
@@ -652,31 +934,79 @@ def _link_deadline_dependencies(output: dict) -> None:
         if not isinstance(normalized, dict):
             continue
 
-        dependencies = []
-        normalized["dependency_item_ids"] = dependencies
+        normalized["dependency_item_ids"] = (
+            _linked_document_ids(action, fields["required_documents"])
+            + _linked_deadline_ids(action, fields["final_deadlines"], paragraphs)
+        )
 
-        for deadline in deadlines:
-            if (
-                deadline["item_status"] == "not_found"
-                or not deadline.get("source_value")
-            ):
-                continue
 
-            same_paragraph = (
-                deadline["source_location"].get("paragraph_index")
-                == action["source_location"].get("paragraph_index")
-            )
+# 실행사항 인용문에 기한이 언급되어 있는지 판단하는 표현
+# ('6월 15일까지', '5일 이내', '2주 안에' 등)
+DEADLINE_MENTION = re.compile(
+    r"\d{1,2}\s*월\s*\d{1,2}\s*일"
+    r"|\d+\s*(?:일|주|개월|영업일)\s*(?:이내|안에|전까지)"
+)
+UNRESOLVED_DATE_REASONS = (
+    "date_incomplete",
+    "normalization_uncertain",
+    "ambiguous_source",
+)
 
-            if (
-                same_paragraph
-                and locate_text(
-                    action["evidence_quote"],
-                    deadline["source_value"],
-                )
-                is not None
-                and deadline["item_id"] not in dependencies
-            ):
-                dependencies.append(deadline["item_id"])
+
+def _flag_unresolved_due_dates(output: dict) -> None:
+    """기한이 언급되었지만 확정되지 않은 실행사항을 검토 대상으로 남긴다. (리뷰 #10)
+
+    due_date가 null이고 확정된 마감(정규화 값이 있는 마감)과도 연결되지 않았는데,
+    - 근거가 부족한(insufficient_evidence) 마감과 연결되었거나
+    - 인용문에 기한 표현이 있으면
+    행동 자체는 present로 유지하되 검토 사유와 설명을 추가한다.
+    """
+    fields = output["fields"]
+    deadlines = {item["item_id"]: item for item in fields["final_deadlines"]}
+
+    for action in fields["required_actions"]:
+        if action["item_status"] != "present":
+            continue
+
+        normalized = action.get("normalized_value")
+
+        if not isinstance(normalized, dict) or normalized.get("due_date") is not None:
+            continue
+
+        linked = [
+            deadlines[item_id]
+            for item_id in normalized.get("dependency_item_ids", [])
+            if item_id in deadlines
+        ]
+
+        if any(d.get("normalized_value") for d in linked):
+            continue
+
+        insufficient = [d for d in linked if d["item_status"] == "insufficient_evidence"]
+        mentioned = DEADLINE_MENTION.search(action.get("evidence_quote") or "")
+
+        if not insufficient and not mentioned:
+            continue
+
+        added = ["evidence_insufficient"]
+        for deadline in insufficient:
+            added += [r for r in deadline.get("review_reasons", []) if r in UNRESOLVED_DATE_REASONS]
+        if len(added) == 1:
+            added.append("normalization_uncertain")
+
+        reasons = action.setdefault("review_reasons", [])
+        for reason in added:
+            if reason not in reasons:
+                reasons.append(reason)
+
+        action["review_required"] = True
+
+        note = "관련 기한이 언급되어 있으나 확정되지 않아 확인이 필요합니다."
+        existing = action.get("review_note")
+        if not (isinstance(existing, str) and existing.strip()):
+            action["review_note"] = note
+        elif "기한" not in existing:
+            action["review_note"] = f"{existing.strip()} {note}"
 
 
 def _propagate_conflicts_to_actions(output: dict) -> None:
@@ -763,7 +1093,7 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
         return result
 
     def verified(item):
-        """항목 문단의 날짜 후보 중 항목 날짜와 일치하는 ISO 값을 반환한다."""
+        """항목 문단의 날짜 후보 중 항목 날짜와 일치하는 (ISO 값, 후보 원문)을 반환한다."""
         index = item.get("paragraph_index")
         if type(index) is not int or not 0 <= index < len(paragraphs):
             return None
@@ -774,7 +1104,7 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
         if not isinstance(raw, dict):
             return None
 
-        # 이 문단에 실제로 존재하는 단일 시점 날짜 후보
+        # 이 문단에 실제로 존재하는 단일 시점 날짜 후보 (ISO 값, 후보 원문)
         paragraph_isos = []
         for candidate in candidates:
             if not isinstance(candidate, dict):
@@ -789,15 +1119,15 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
             iso = cv.get("start_iso")
             if cv.get("date_type") not in ("exact_datetime", "exact_date") or not isinstance(iso, str):
                 continue
-            paragraph_isos.append(iso)
-        paragraph_isos = list(dict.fromkeys(paragraph_isos))
+            if iso not in [found for found, _ in paragraph_isos]:
+                paragraph_isos.append((iso, src))
 
         if raw.get("date_type") == "conflict":
             listed = raw.get("conflict_values") or [
                 value for value in (raw.get("start_iso"), raw.get("end_iso")) if value
             ]
             if listed:
-                matches = [iso for iso in paragraph_isos if iso in listed]
+                matches = [found for found in paragraph_isos if found[0] in listed]
                 return matches[0] if matches else None
             # 모델이 충돌로 판단했지만 날짜 목록을 비워 둔 경우,
             # 이 문단의 날짜 후보가 하나뿐일 때만 그 값을 사용한다.
@@ -805,7 +1135,8 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
             return paragraph_isos[0] if len(paragraph_isos) == 1 else None
 
         start = raw.get("start_iso")
-        return start if start in paragraph_isos else None
+        matches = [found for found in paragraph_isos if found[0] == start]
+        return matches[0] if matches else None
 
     for field in ("periods", "final_deadlines"):
         items = fields.get(field, [])
@@ -822,9 +1153,13 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
                 continue
             if field != "final_deadlines":
                 continue  # 서로 다른 기간은 충돌로 자동 묶지 않는다.
-            key = obligation_key(paragraphs, item.get("paragraph_index"))
-            iso = verified(item)
-            if key and iso:
+            found = verified(item)
+            if not found:
+                continue
+            iso, date_text = found
+            # 문단 전체가 아니라 이 날짜가 들어 있는 절로 제출 의무를 구분한다.
+            key = obligation_key(paragraphs, item.get("paragraph_index"), date_text)
+            if key:
                 groups.setdefault(key, []).append((item, iso))
 
         for group in groups.values():
@@ -1132,6 +1467,26 @@ def normalize_extraction(
                         index,
                     )
 
+            # 인용문 복구 여부와 관계없이, 원문이 제출 의무를 부정하는데
+            # required로 추출했다면 확정하지 않고 검토 대상으로 남긴다. (리뷰 #2)
+            obligation_contradicted = False
+            raw_value = raw.get("normalized_value")
+
+            if (
+                field == "required_documents"
+                and status == "present"
+                and isinstance(raw_value, dict)
+                and raw_value.get("requiredness") == "required"
+                and contradicts_required(paragraph["text"], raw_value.get("name"))
+            ):
+                raw = deepcopy(raw)
+                raw["normalized_value"]["requiredness"] = "unknown"
+                obligation_contradicted = True
+                logger.info(
+                    "%s: 원문이 제출 의무를 부정하여 requiredness를 unknown으로 변경",
+                    label,
+                )
+
             reasons = raw.get("review_reasons", [])
 
             if not isinstance(reasons, list):
@@ -1163,7 +1518,7 @@ def normalize_extraction(
             # 위치 보정이나 source_value 복구는 원문에 근거하지만,
             # 모델의 오류를 사용자에게 숨기지 않고 검토 대상으로 남긴다.
             if (
-                (paragraph_index_corrected or source_value_repaired)
+                (paragraph_index_corrected or source_value_repaired or obligation_contradicted)
                 and "normalization_uncertain" not in reasons
             ):
                 reasons.append("normalization_uncertain")
@@ -1181,6 +1536,12 @@ def normalize_extraction(
             if source_value_repaired:
                 correction_notes.append(
                     "원문에 없는 source_value를 원문 인용으로 대체함."
+                )
+
+            if obligation_contradicted:
+                correction_notes.append(
+                    "원문이 제출 의무를 부정하는 표현을 포함하여 "
+                    "필수 서류로 확정하지 않음. 제출 여부 확인이 필요함."
                 )
 
             if correction_notes:
@@ -1236,6 +1597,7 @@ def normalize_extraction(
                                 index,
                                 document_input,
                                 label + ".due_date",
+                                referenced=referenced_paragraphs(paragraphs, index),
                             )
                         )
 
@@ -1266,7 +1628,9 @@ def normalize_extraction(
 
         output["fields"][field] = items
 
-    _link_deadline_dependencies(output)
+    _complete_deadlines_from_actions(output, paragraphs)
+    _link_deadline_dependencies(output, paragraphs)
     _propagate_conflicts_to_actions(output)
+    _flag_unresolved_due_dates(output)
 
     return output
