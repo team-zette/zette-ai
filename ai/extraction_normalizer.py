@@ -17,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ai.extraction_errors import ExtractionInputError, OutputValidationError
-from ai.document_obligation import contradicts_required
+from ai.document_obligation import contradicts_required, supports_required
 from ai.schedule_context import (
     classify_conflict_dates,
     obligation_key,
@@ -730,6 +730,134 @@ def _same_date(first: Any, second: Any) -> bool:
         return False
 
     return all(first.get(key) == second.get(key) for key in DATE_IDENTITY_KEYS)
+
+
+# 서류명으로 보지 않는 일반 표현 (구체적인 서류명이 없으므로 보완하지 않는다)
+GENERIC_DOCUMENT_NAMES = {
+    "서류", "관련 서류", "구비서류", "구비 서류", "제출 서류", "제출서류",
+    "증빙", "관련 증빙", "증빙서류", "증빙 서류", "자료", "관련 자료",
+}
+
+# '신청서 제출', '신청서를 제출', '신청서 제출하기'에서 서류명을 꺼낸다.
+ACTION_SUBMIT = re.compile(r"^(?P<name>.+?)\s*(?:을|를)?\s*제출(?:하기)?$")
+
+# 서류가 여러 개 묶인 행동은 하나의 서류명으로 보지 않는다.
+# ('신청서 및 추천서', '신청서, 추천서', '신청서와 추천서')
+MULTI_DOCUMENT = re.compile(r"\s(?:및|또는|혹은)\s|[,·/]|(?:와|과)\s")
+
+DOCUMENT_NAME_MAX_LENGTH = 20
+
+
+def _document_name_from_action(action: dict) -> str | None:
+    """실행사항의 행동에서 제출 대상 서류명을 꺼낸다. 확실하지 않으면 None.
+
+    행동이 '<서류명> 제출' 형태이고, 서류명이 실행사항 인용문에 그대로 있으며,
+    여러 서류의 묶음이나 일반 표현이 아닐 때만 서류명으로 인정한다.
+    """
+    normalized = action.get("normalized_value")
+    action_text = normalized.get("action") if isinstance(normalized, dict) else None
+
+    if not isinstance(action_text, str):
+        return None
+
+    match = ACTION_SUBMIT.match(action_text.strip())
+
+    if not match:
+        return None
+
+    name = match.group("name").strip()
+    quote = action.get("evidence_quote") or ""
+
+    if (
+        not name
+        or len(name) > DOCUMENT_NAME_MAX_LENGTH
+        or re.search(r"\d", name)
+        or name in GENERIC_DOCUMENT_NAMES
+        or MULTI_DOCUMENT.search(name)
+        or locate_text(quote, name) is None
+    ):
+        return None
+
+    return name
+
+
+def _complete_documents_from_actions(output: dict, paragraphs: list) -> None:
+    """서류 제출 행동은 있는데 그 서류 항목이 없으면 보완한다. (3차 리뷰)
+
+    모델이 required_actions에는 '신청서 제출'을 넣고 required_documents는
+    빈 배열로 두는 경우가 있다. 행동에서 서류명을 확실히 꺼낼 수 있고,
+    서류명이 원문 인용에 그대로 있으며, 같은 이름의 서류 항목이 문서 어디에도
+    없을 때만 보완한다. 자동 보완 사실은 검토 사유로 남긴다.
+
+    requiredness는 서류명이 나오는 절이 제출 의무를 긍정하면 required,
+    판단할 수 없으면 unknown이다. 의무를 부정하는 절이면 보완하지 않는다.
+    """
+    fields = output["fields"]
+    existing = [
+        item for item in fields["required_documents"]
+        if item["item_status"] != "not_found"
+    ]
+    known_names = {
+        key for key in (_document_key(item) for item in existing) if key
+    }
+    added = []
+
+    for action in fields["required_actions"]:
+        if action["item_status"] != "present":
+            continue
+
+        name = _document_name_from_action(action)
+
+        if name is None or name in known_names:
+            continue
+
+        paragraph_index = _paragraph_of(action)
+        paragraph_text = (
+            paragraphs[paragraph_index]["text"]
+            if isinstance(paragraph_index, int) and 0 <= paragraph_index < len(paragraphs)
+            else ""
+        )
+
+        if contradicts_required(paragraph_text, name):
+            continue
+
+        requiredness = (
+            "required" if supports_required(paragraph_text, name) else "unknown"
+        )
+        normalized = _fill_defaults(
+            {"name": name, "requiredness": requiredness},
+            DEFAULTS["required_documents"],
+        )
+
+        added.append({
+            "item_id": None,
+            "item_status": "present",
+            "source_value": action["evidence_quote"],
+            "normalized_value": normalized,
+            "evidence_quote": action["evidence_quote"],
+            "source_location": deepcopy(action["source_location"]),
+            "review_required": True,
+            "review_reasons": ["normalization_uncertain"],
+            "review_note": (
+                "실행사항의 제출 행동을 근거로 서류 항목을 자동으로 보완함. "
+                "서류명과 필수 여부가 맞는지 확인이 필요함."
+            ),
+        })
+        known_names.add(name)
+        logger.info(
+            "실행사항 행동으로 서류 항목 보완 (name=%s, paragraph_index=%s)",
+            name,
+            paragraph_index,
+        )
+
+    if not added:
+        return
+
+    for number, item in enumerate(added, start=len(existing) + 1):
+        item["item_id"] = f"DOC-{number:03d}"
+
+    # 서류가 하나도 없어서 not_found만 있던 경우에는 not_found를 대체한다.
+    fields["required_documents"] = existing + added
 
 
 def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
@@ -1628,6 +1756,7 @@ def normalize_extraction(
 
         output["fields"][field] = items
 
+    _complete_documents_from_actions(output, paragraphs)
     _complete_deadlines_from_actions(output, paragraphs)
     _link_deadline_dependencies(output, paragraphs)
     _propagate_conflicts_to_actions(output)

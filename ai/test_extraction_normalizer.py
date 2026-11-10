@@ -1585,7 +1585,8 @@ def test_model_dependency_ids_replaced_by_python():
         result["fields"]["required_actions"][0]["normalized_value"]["dependency_item_ids"]
     )
 
-    assert dependencies == ["DL-001"], dependencies
+    assert [d for d in dependencies if d.startswith("DL-")] == ["DL-001"], dependencies
+    assert "DL-002" not in dependencies and "DL-999" not in dependencies, dependencies
     validate_cross_field_consistency(result)
     print("PASS: 모델의 잘못된 dependency ID를 버리고 원문 근거로 다시 연결")
 def test_round_heading_with_suffix_not_conflict():
@@ -1998,7 +1999,7 @@ def test_explicitly_referenced_deadline_linked():
     result = normalize_extraction(intermediate, document_input)
     action = result["fields"]["required_actions"][0]
 
-    assert action["normalized_value"]["dependency_item_ids"] == ["DL-001"]
+    assert action["normalized_value"]["dependency_item_ids"] == ["DOC-001", "DL-001"]
     assert len(result["fields"]["final_deadlines"]) == 1   # 중복 보완 없음
     validate_cross_field_consistency(result)
     validate_date_candidates(result, document_input)
@@ -2195,7 +2196,159 @@ def test_unresolved_due_date_gate_in_validator():
         print("PASS: 미확정 기한 행동의 검토 누락을 validator가 거부")
     else:
         raise AssertionError("검토 표시 없는 미확정 기한 행동이 통과했습니다.")
-    
+
+TWO_ACTIONS_TEXT = "신청서는 2027년 3월 9일 17:00까지 제출해야 합니다."
+TWO_ACTIONS_ISO = "2027-03-09T17:00:00+09:00"
+
+def _full_candidate(index, source_text, iso):
+    """validator의 날짜 후보 검증까지 통과하도록 기본값을 모두 채운 후보."""
+    return {
+        "source_text": source_text,
+        "source_location": {"paragraph_index": index},
+        "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": iso,
+            "end_iso": iso,
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "relative_to_event": None,
+            "offset_value": None,
+            "offset_unit": None,
+            "boundary": None,
+            "notes": None,
+        },
+    }
+
+def _documents_summary(result):
+    return [
+        (
+            item["item_status"],
+            (item["normalized_value"] or {}).get("name"),
+            (item["normalized_value"] or {}).get("requiredness"),
+            item["review_required"],
+        )
+        for item in result["fields"]["required_documents"]
+    ]
+
+
+def test_missing_document_completed_from_action():
+    """3차 리뷰: 행동에만 '신청서 제출'이 있고 서류가 빠지면 보완하고 연결한다."""
+    from ai.extraction_validator import (
+        validate_cross_field_consistency,
+        validate_date_candidates,
+        validate_source_evidence,
+    )
+
+    document_input = _doc(
+        ["제목", TWO_ACTIONS_TEXT],
+        [_full_candidate(1, "2027년 3월 9일 17:00", TWO_ACTIONS_ISO)],    )
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [
+        _item(1, TWO_ACTIONS_TEXT, _exact(TWO_ACTIONS_ISO)),
+    ]
+    intermediate["fields"]["required_actions"] = [
+        _item(1, TWO_ACTIONS_TEXT, {
+            "action": "신청서 제출",
+            "timing_relation": "unknown",
+            "due_date": _exact(TWO_ACTIONS_ISO),
+        }),
+    ]
+
+    result = normalize_extraction(intermediate, document_input)
+
+    assert _documents_summary(result) == [("present", "신청서", "required", True)]
+    document = result["fields"]["required_documents"][0]
+    assert "normalization_uncertain" in document["review_reasons"]
+
+    action = result["fields"]["required_actions"][0]
+    assert action["normalized_value"]["dependency_item_ids"] == ["DOC-001", "DL-001"]
+
+    validate_source_evidence(result, document_input)
+    validate_date_candidates(result, document_input)
+    validate_cross_field_consistency(result)
+    print("PASS: 행동에만 있는 서류를 보완하고 서류·마감과 연결")
+
+
+def test_missing_document_completed_cross_paragraph():
+    """3차 리뷰: 다른 문단 일정을 참조하는 경우에도 서류를 보완하고 연결한다."""
+    action_text = "신청자는 신청서를 제출해야 합니다. 제출 기한은 아래 일정 항목을 따릅니다."
+    deadline_text = "신청서 제출 마감: 2027년 3월 9일 17:00"
+    document_input = _doc(
+        ["제목", action_text, deadline_text],
+        [_full_candidate(2, "2027년 3월 9일 17:00", TWO_ACTIONS_ISO)],    )
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["final_deadlines"] = [
+        _item(2, deadline_text, _exact(TWO_ACTIONS_ISO)),
+    ]
+    intermediate["fields"]["required_actions"] = [
+        _item(1, action_text, {
+            "action": "신청서 제출",
+            "timing_relation": "unknown",
+            "due_date": _exact(TWO_ACTIONS_ISO),
+        }),
+    ]
+
+    result = normalize_extraction(intermediate, document_input)
+
+    assert _documents_summary(result) == [("present", "신청서", "required", True)]
+    action = result["fields"]["required_actions"][0]
+    assert action["normalized_value"]["dependency_item_ids"] == ["DOC-001", "DL-001"]
+    print("PASS: 다른 문단 참조 행동에서도 서류 보완·연결")
+
+
+def test_document_completion_skipped_when_not_certain():
+    """서류명을 확실히 알 수 없거나 이미 있으면 보완하지 않는다."""
+    cases = [
+        # (설명, 문단들, 기존 서류, 행동 문단, 행동 인용, 행동 이름)
+        ("이미 추출된 서류", ["제목", TWO_ACTIONS_TEXT],
+         [_item(1, TWO_ACTIONS_TEXT, {"name": "신청서", "requiredness": "required"})],
+         1, TWO_ACTIONS_TEXT, "신청서 제출"),
+        ("다른 문단에 같은 서류", ["제목", "제출 서류: 신청서", TWO_ACTIONS_TEXT],
+         [_item(1, "제출 서류: 신청서", {"name": "신청서", "requiredness": "required"})],
+         2, TWO_ACTIONS_TEXT, "신청서 제출"),
+        ("일반 표현", ["제목", "신청자는 관련 증빙을 제출해야 합니다."], [],
+         1, "신청자는 관련 증빙을 제출해야 합니다.", "관련 증빙 제출"),
+        ("여러 서류 묶음", ["제목", "신청서 및 추천서를 제출해야 합니다."], [],
+         1, "신청서 및 추천서를 제출해야 합니다.", "신청서 및 추천서 제출"),
+        ("인용문에 없는 서류명", ["제목", "선정자는 참여 의사를 확인해야 합니다."], [],
+         1, "선정자는 참여 의사를 확인해야 합니다.", "서약서 제출"),
+        ("부정 표현", ["제목", "통장사본은 제출하지 않아도 됩니다."], [],
+         1, "통장사본은 제출하지 않아도 됩니다.", "통장사본 제출"),
+    ]
+
+    for description, texts, documents, index, quote, action_name in cases:
+        intermediate = {"fields": {field: [] for field in FIELDS}}
+        intermediate["fields"]["required_documents"] = documents
+        intermediate["fields"]["required_actions"] = [
+            _item(index, quote, {"action": action_name, "timing_relation": "unknown"}),
+        ]
+
+        result = normalize_extraction(intermediate, _doc(texts, []))
+        present_documents = [
+            item for item in result["fields"]["required_documents"]
+            if item["item_status"] == "present"
+        ]
+
+        assert len(present_documents) == len(documents), (description, _documents_summary(result))
+        assert not any(item["review_required"] for item in present_documents), description
+
+    print("PASS: 서류명이 불확실하거나 이미 있으면 보완하지 않음")
+
+
+def test_document_completion_unknown_without_obligation():
+    """원문에 제출 의무 표현이 없으면 보완한 서류는 unknown이다."""
+    text = "신청서는 온라인으로 제출합니다."
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["required_actions"] = [
+        _item(1, text, {"action": "신청서 제출", "timing_relation": "unknown"}),
+    ]
+
+    result = normalize_extraction(intermediate, _doc(["제목", text], []))
+    assert _documents_summary(result) == [("present", "신청서", "unknown", True)]
+    print("PASS: 의무 표현이 없으면 보완 서류는 unknown")
+
+
 if __name__ == "__main__":
     main()
     test_relative_deadline_recovery()
@@ -2246,3 +2399,7 @@ if __name__ == "__main__":
     test_document_dependency_uses_action_name()
     test_unresolved_due_date_requires_review()
     test_unresolved_due_date_gate_in_validator()
+    test_missing_document_completed_from_action()
+    test_missing_document_completed_cross_paragraph()
+    test_document_completion_skipped_when_not_certain()
+    test_document_completion_unknown_without_obligation()

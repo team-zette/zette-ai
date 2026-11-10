@@ -17,6 +17,9 @@ Gemini는 전체 문서에서 필요한 정보를 추출하여 중간 JSON을 �
 
 반드시 JSON 객체 하나만 출력한다.
 설명, 마크다운, 코드 블록은 출력하지 않는다.
+모든 속성 이름은 "precision"처럼 큰따옴표로 감싼다.
+아래 규칙 설명의 "필드: 설명", name="값" 같은 표기는 설명용이며,
+실제 출력은 항상 올바른 JSON 문법을 따른다.
 
 최상위에는 fields 하나만 두고 다음 6개 배열을 모두 포함한다.
 
@@ -416,7 +419,38 @@ required_actions:
 서류 제출 의무는 required_documents와
 required_actions 양쪽에서 추출한다.
 
-예시:
+- 실행사항이 특정 서류를 제출하는 행동이면, 그 서류를
+  required_documents에도 반드시 별도 항목으로 추출한다.
+  required_actions에만 넣고 required_documents를 빈 배열로 두지 않는다.
+- 서류명이 문장의 주어("신청서는 ~까지 제출")이든 목적어
+  ("신청서를 제출")이든 똑같이 추출한다.
+- 실행사항의 action은 "신청서 제출"처럼 서류명과 행동을 함께 쓴다.
+- 서류 제출 기한이 있으면 final_deadlines에도 추출하고,
+  실행사항의 due_date에 같은 날짜를 쓴다.
+
+예시 1 (서류명이 명확한 경우):
+"신청서는 2027년 3월 9일 17:00까지 제출해야 합니다."
+
+final_deadlines:
+  item_status="present", 이 문장 인용,
+  date_type="exact_datetime", start_iso=end_iso="2027-03-09T17:00:00+09:00"
+
+required_documents:
+  item_status="present", 이 문장 인용,
+  name="신청서", requiredness="required"
+
+required_actions:
+  item_status="present", 이 문장 인용,
+  action="신청서 제출", mandatory=true, due_date에 같은 날짜
+
+예시 2 (서류명이 다른 문단의 일정을 참조하는 경우):
+"신청자는 신청서를 제출해야 합니다. 제출 기한은 아래 일정 항목을 따릅니다."
+
+required_documents: 이 문장 인용, name="신청서", requiredness="required"
+required_actions: 이 문장 인용, action="신청서 제출"
+final_deadlines: 아래 일정 문단을 인용
+
+예시 3 (서류명이 불명확한 경우):
 "신청자는 관련 증빙을 제출해야 합니다."
 
 required_documents:
@@ -501,9 +535,12 @@ recurring, conditional, unknown
    자리표시 연도(0000 등)를 쓰지 않았는가?
 5. time_unspecified, ambiguous, conflict 항목과 그런 due_date를
    가진 실행사항에 검토 사유와 review_note를 작성했는가?
-6. 대체 관계 서류를 세트·번들·절로 묶었고,
+6. required_actions의 "○○ 제출" 행동마다 그 서류가
+   required_documents에도 있는가?
+   (서류명이 불명확하면 insufficient_evidence로라도 있는가?)
+7. 대체 관계 서류를 세트·번들·절로 묶었고,
    any_of 세트의 서류를 required로 표시하지 않았는가?
-7. 중간 JSON에 item_id, source_location,
+8. 중간 JSON에 item_id, source_location,
    review_required, not_found를 생성하지 않았는가?
 
 JSON 객체 하나만 출력한다.
