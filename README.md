@@ -239,3 +239,59 @@ result = preprocess_document(parsed, document_id="unique-attempt/document")
 예산 미확정 상태는 모델 호출 준비 완료가 아닙니다. `recover_chunk()`는 원본 요소·범위로
 돌아가며 합성 구분자를 근거로 사용하지 않습니다.
 [분할 API·주석·계측 규칙](docs/document_chunking_rules.md#8-실행용-청크-api)을 참고하세요.
+## Gemini AI 정보 추출 모듈
+
+전처리된 문서에서 Gemini API를 이용해 신청 자격, 기간, 마감일, 필수 서류, 신청 방법, 실행사항을 추출합니다.
+
+### 실행 방법
+
+프로젝트 루트에서 가상환경을 활성화하고 패키지를 설치합니다.
+
+```powershell
+python -m pip install -r requirements.txt
+```
+
+`.env.example`을 복사해 `.env` 파일을 생성하고 Gemini API 키를 입력합니다. 실제 API 키는 Git에 올리지 않습니다.
+
+### Gemini 추출 실행
+
+```powershell
+python -m ai.gemini_extractor multiple_schedules
+python -m ai.gemini_extractor conflicting_deadlines
+python -m ai.gemini_extractor missing_information
+```
+
+실행 시 Gemini API가 호출되며, 결과는 `debug_outputs/`에 저장됩니다.
+
+### 오프라인 테스트 (API 호출 없음)
+
+```powershell
+python -m ai.test_extraction_normalizer
+python -m ai.test_grounding
+python -m ai.test_api_errors
+```
+
+### 추출 품질 평가
+
+Gemini 추출에 성공해 저장된 JSON을 정답 데이터와 비교합니다.
+
+```powershell
+python -m ai.evaluate_extraction multiple_schedules
+python -m ai.evaluate_extraction conflicting_deadlines
+python -m ai.evaluate_extraction missing_information
+```
+
+### 테스트 현황
+
+- 합성 문서 3개에서 JSON 구조 및 원문 근거 검증 통과
+- API 서버 오류, 시간초과, 사용량 초과 모의 테스트 통과
+- 충돌 날짜 판단, 상대적 마감일 및 필수 서류 추출에 개선 필요
+- 실제 공고문에 대한 추가 검증 필요
+
+### 주요 파일
+
+- `ai/gemini_extractor.py`: Gemini API 호출 및 정보 추출
+- `ai/extraction_normalizer.py`: 추출 결과 정규화
+- `ai/extraction_validator.py`: 원문 근거 및 날짜 일관성 검증
+- `ai/evaluate_extraction.py`: 추출 결과 평가
+- `ai/test_api_errors.py`: API 오류 처리 모의 테스트
