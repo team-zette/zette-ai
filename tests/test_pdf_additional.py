@@ -29,7 +29,7 @@ def test_rotated_ocr_bboxes_are_within_page(tmp_path, angle):
     try:
         font = ImageFont.truetype(font_path, 42)
     except OSError:
-        pytest.skip('Windows Arial font is unavailable')
+        font = ImageFont.load_default(size=42)
 
     image_path = tmp_path / 'text.png'
     image = Image.new('RGB', (850, 150), 'white')

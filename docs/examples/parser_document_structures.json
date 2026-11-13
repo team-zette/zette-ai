@@ -1,0 +1,1157 @@
+[
+  {
+    "description": "공개 합성 파서 출력: pdf",
+    "input": {
+      "status": "success",
+      "file_type": "pdf",
+      "pages": [
+        {
+          "page": 1,
+          "coordinate_system": {
+            "width": 600,
+            "height": 800,
+            "unit": "point",
+            "space": "unrotated_page"
+          },
+          "blocks": [
+            {
+              "text": "합성 안내 😀",
+              "source": "native",
+              "bbox": [
+                10,
+                20,
+                100,
+                40
+              ]
+            },
+            {
+              "text": "OCR 접수",
+              "source": "ocr",
+              "bbox": [
+                20,
+                60,
+                120,
+                80
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "output": {
+      "document_structure_version": "0.1.0",
+      "file_type": "pdf",
+      "order_status": "unknown",
+      "surfaces": [
+        {
+          "surface_id": "surface_0",
+          "kind": "page",
+          "page": 1,
+          "width": 600,
+          "height": 800,
+          "unit": "point"
+        }
+      ],
+      "elements": [
+        {
+          "element_id": "element_0",
+          "source_ref": "pages[0].blocks[0]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 안내 😀",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 7
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 20,
+                  "width": 90,
+                  "height": 20
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_1",
+          "source_ref": "pages[0].blocks[1]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "OCR 접수",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 6
+              },
+              "extraction_method": "ocr",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 20,
+                  "y": 60,
+                  "width": 100,
+                  "height": 20
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "description": "공개 합성 파서 출력: image",
+    "input": {
+      "status": "success",
+      "file_type": "image",
+      "result": {
+        "page": 1,
+        "coordinate_system": {
+          "width": 300,
+          "height": 400,
+          "unit": "pixel",
+          "space": "original_image"
+        },
+        "blocks": [
+          {
+            "text": "합성 이미지",
+            "bbox": [
+              5,
+              6,
+              60,
+              20
+            ]
+          }
+        ]
+      }
+    },
+    "output": {
+      "document_structure_version": "0.1.0",
+      "file_type": "image",
+      "order_status": "unknown",
+      "surfaces": [
+        {
+          "surface_id": "surface_0",
+          "kind": "image",
+          "page": null,
+          "width": 300,
+          "height": 400,
+          "unit": "pixel"
+        }
+      ],
+      "elements": [
+        {
+          "element_id": "element_0",
+          "source_ref": "result.blocks[0]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 이미지",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 6
+              },
+              "extraction_method": "ocr",
+              "position": {
+                "surface_id": "surface_0",
+                "page": null,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 5,
+                  "y": 6,
+                  "width": 55,
+                  "height": 14
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "description": "공개 합성 파서 출력: docx",
+    "input": {
+      "status": "success",
+      "file_type": "docx",
+      "result": {
+        "structure_nodes": [
+          {
+            "ref": "node_0",
+            "parent_ref": null,
+            "kind": "heading",
+            "text": "합성 제목",
+            "heading_level": 1,
+            "paragraph_index": 0
+          },
+          {
+            "ref": "node_1",
+            "parent_ref": null,
+            "kind": "table",
+            "text": null,
+            "table_index": 0
+          },
+          {
+            "ref": "node_2",
+            "parent_ref": "node_1",
+            "kind": "cell",
+            "text": "",
+            "table_index": 0,
+            "grid": {
+              "row": 0,
+              "column": 0,
+              "row_span": 1,
+              "column_span": 2
+            }
+          }
+        ]
+      }
+    },
+    "output": {
+      "document_structure_version": "0.1.0",
+      "file_type": "docx",
+      "order_status": "reported",
+      "surfaces": [],
+      "elements": [
+        {
+          "element_id": "element_0",
+          "source_ref": "result.structure_nodes/node_0",
+          "parent_id": null,
+          "kind": "heading",
+          "text": "합성 제목",
+          "heading_level": 1,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 5
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": null,
+                "page": null,
+                "section": null,
+                "paragraph_index": 0,
+                "table_index": null,
+                "cell": null,
+                "region": null,
+                "note": "페이지 미확보. 문단·표 번호는 문서 안 XML 순회 기준 0 기반이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_1",
+          "source_ref": "result.structure_nodes/node_1",
+          "parent_id": null,
+          "kind": "table",
+          "text": null,
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": null,
+              "extraction_method": "text",
+              "position": {
+                "surface_id": null,
+                "page": null,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": 0,
+                "cell": null,
+                "region": null,
+                "note": "페이지 미확보. 문단·표 번호는 문서 안 XML 순회 기준 0 기반이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_2",
+          "source_ref": "result.structure_nodes/node_2",
+          "parent_id": "element_1",
+          "kind": "cell",
+          "text": "",
+          "heading_level": null,
+          "grid": {
+            "row": 0,
+            "column": 0,
+            "row_span": 1,
+            "column_span": 2
+          },
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 0
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": null,
+                "page": null,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": 0,
+                "cell": "A1:B1",
+                "region": null,
+                "note": "페이지 미확보. 문단·표 번호는 문서 안 XML 순회 기준 0 기반이다."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "description": "공개 합성 파서 출력: hwp",
+    "input": {
+      "status": "success",
+      "file_type": "hwp",
+      "result": {
+        "blocks": [
+          {
+            "text": "합성 절 본문",
+            "location": "Section2/paragraph_3"
+          }
+        ]
+      }
+    },
+    "output": {
+      "document_structure_version": "0.1.0",
+      "file_type": "hwp",
+      "order_status": "unknown",
+      "surfaces": [],
+      "elements": [
+        {
+          "element_id": "element_0",
+          "source_ref": "result.blocks[0]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 절 본문",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 7
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": null,
+                "page": null,
+                "section": "Section2",
+                "paragraph_index": 2,
+                "table_index": null,
+                "cell": null,
+                "region": null,
+                "note": "페이지·구조·읽기 순서는 미확인이다. 문단 번호는 절 안 텍스트 레코드 기준 0 기반이다."
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "description": "검수된 반복 머리말·꼬리말과 의미 있는 본문 보존 합성 예시",
+    "input": {
+      "status": "success",
+      "file_type": "pdf",
+      "pages": [
+        {
+          "page": 1,
+          "coordinate_system": {
+            "width": 600,
+            "height": 1000,
+            "unit": "point",
+            "space": "unrotated_page"
+          },
+          "blocks": [
+            {
+              "text": "합성 기관 안내",
+              "source": "native",
+              "bbox": [
+                10,
+                10,
+                300,
+                25
+              ]
+            },
+            {
+              "text": "신청 마감 2027-05-20",
+              "source": "native",
+              "bbox": [
+                10,
+                30,
+                300,
+                45
+              ]
+            },
+            {
+              "text": "신청 대상: 청년",
+              "source": "native",
+              "bbox": [
+                10,
+                50,
+                300,
+                65
+              ]
+            },
+            {
+              "text": "제출 서류: 신청서",
+              "source": "native",
+              "bbox": [
+                10,
+                70,
+                300,
+                85
+              ]
+            },
+            {
+              "text": "합성 기관 안내",
+              "source": "native",
+              "bbox": [
+                10,
+                300,
+                300,
+                315
+              ]
+            },
+            {
+              "text": "합성 기관 안내 본문 조건",
+              "source": "native",
+              "bbox": [
+                10,
+                20,
+                300,
+                35
+              ]
+            },
+            {
+              "text": "깨진 � 문자",
+              "source": "native",
+              "bbox": [
+                10,
+                15,
+                300,
+                30
+              ]
+            },
+            {
+              "text": "합성 인쇄 안내",
+              "source": "native",
+              "bbox": [
+                10,
+                950,
+                300,
+                965
+              ]
+            }
+          ]
+        },
+        {
+          "page": 2,
+          "coordinate_system": {
+            "width": 600,
+            "height": 1000,
+            "unit": "point",
+            "space": "unrotated_page"
+          },
+          "blocks": [
+            {
+              "text": "합성 기관 안내",
+              "source": "native",
+              "bbox": [
+                10,
+                10,
+                300,
+                25
+              ]
+            },
+            {
+              "text": "신청 마감 2027-05-20",
+              "source": "native",
+              "bbox": [
+                10,
+                30,
+                300,
+                45
+              ]
+            },
+            {
+              "text": "신청 대상: 청년",
+              "source": "native",
+              "bbox": [
+                10,
+                50,
+                300,
+                65
+              ]
+            },
+            {
+              "text": "제출 서류: 신청서",
+              "source": "native",
+              "bbox": [
+                10,
+                70,
+                300,
+                85
+              ]
+            },
+            {
+              "text": "합성 기관 안내",
+              "source": "native",
+              "bbox": [
+                10,
+                300,
+                300,
+                315
+              ]
+            },
+            {
+              "text": "합성 기관 안내 본문 조건",
+              "source": "native",
+              "bbox": [
+                10,
+                20,
+                300,
+                35
+              ]
+            },
+            {
+              "text": "깨진 � 문자",
+              "source": "native",
+              "bbox": [
+                10,
+                15,
+                300,
+                30
+              ]
+            },
+            {
+              "text": "합성 인쇄 안내",
+              "source": "native",
+              "bbox": [
+                10,
+                950,
+                300,
+                965
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "output": {
+      "document_structure_version": "0.1.0",
+      "file_type": "pdf",
+      "order_status": "unknown",
+      "surfaces": [
+        {
+          "surface_id": "surface_0",
+          "kind": "page",
+          "page": 1,
+          "width": 600,
+          "height": 1000,
+          "unit": "point"
+        },
+        {
+          "surface_id": "surface_1",
+          "kind": "page",
+          "page": 2,
+          "width": 600,
+          "height": 1000,
+          "unit": "point"
+        }
+      ],
+      "elements": [
+        {
+          "element_id": "element_0",
+          "source_ref": "pages[0].blocks[0]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 기관 안내",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 8
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 10,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_1",
+          "source_ref": "pages[0].blocks[1]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "신청 마감 2027-05-20",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 16
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 30,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_2",
+          "source_ref": "pages[0].blocks[2]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "신청 대상: 청년",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 9
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 50,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_3",
+          "source_ref": "pages[0].blocks[3]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "제출 서류: 신청서",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 10
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 70,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_4",
+          "source_ref": "pages[0].blocks[4]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 기관 안내",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 8
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 300,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_5",
+          "source_ref": "pages[0].blocks[5]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 기관 안내 본문 조건",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 14
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 20,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_6",
+          "source_ref": "pages[0].blocks[6]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "깨진 � 문자",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 7
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 15,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_7",
+          "source_ref": "pages[0].blocks[7]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 인쇄 안내",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 8
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_0",
+                "page": 1,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 950,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_8",
+          "source_ref": "pages[1].blocks[0]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 기관 안내",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 8
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 10,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_9",
+          "source_ref": "pages[1].blocks[1]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "신청 마감 2027-05-20",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 16
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 30,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_10",
+          "source_ref": "pages[1].blocks[2]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "신청 대상: 청년",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 9
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 50,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_11",
+          "source_ref": "pages[1].blocks[3]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "제출 서류: 신청서",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 10
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 70,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_12",
+          "source_ref": "pages[1].blocks[4]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 기관 안내",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 8
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 300,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_13",
+          "source_ref": "pages[1].blocks[5]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 기관 안내 본문 조건",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 14
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 20,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_14",
+          "source_ref": "pages[1].blocks[6]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "깨진 � 문자",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 7
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 15,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        },
+        {
+          "element_id": "element_15",
+          "source_ref": "pages[1].blocks[7]",
+          "parent_id": null,
+          "kind": "paragraph",
+          "text": "합성 인쇄 안내",
+          "heading_level": null,
+          "grid": null,
+          "source_spans": [
+            {
+              "text_range": {
+                "start": 0,
+                "end": 8
+              },
+              "extraction_method": "text",
+              "position": {
+                "surface_id": "surface_1",
+                "page": 2,
+                "section": null,
+                "paragraph_index": null,
+                "table_index": null,
+                "cell": null,
+                "region": {
+                  "x": 10,
+                  "y": 950,
+                  "width": 290,
+                  "height": 15
+                },
+                "note": "문단 번호·제목·표 구조와 읽기 순서는 미확인이다."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "selection_template": {
+      "template_id": "synthetic-notice-v1",
+      "reviewed": true,
+      "review_basis": "합성 양식의 기관명·인쇄 안내만 의미 없는 반복으로 검수",
+      "rules": [
+        {
+          "rule_id": "header",
+          "meaning_free": true,
+          "cleaned_text": "합성 기관 안내",
+          "edge": "top",
+          "fraction": 0.1
+        },
+        {
+          "rule_id": "footer",
+          "meaning_free": true,
+          "cleaned_text": "합성 인쇄 안내",
+          "edge": "bottom",
+          "fraction": 0.1
+        }
+      ]
+    },
+    "expected_excluded": [
+      "element_0",
+      "element_7",
+      "element_8",
+      "element_15"
+    ]
+  }
+]

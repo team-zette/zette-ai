@@ -106,7 +106,12 @@ Gemini 문맥 판단용 핵심 지침과 입력·출력 책임 경계는
 | 텍스트 정제·정제본에서 원문 근거 복원 | [텍스트 정제·원문 매핑](docs/text_cleaning_and_source_mapping.md) | [정제·복원 예시](docs/examples/text_cleaning_examples.json) |
 | 문장·문단·표 경계를 보존하는 청크와 문맥 참조 | [문서 분할 기준](docs/document_chunking_rules.md) | [분할 전후 예시](docs/examples/document_chunking_examples.json) |
 
-실제 전처리 모듈 구현·성능 검증은 후속 작업입니다. 청크 크기와 겹침 범위는
+파서 출력의 공통 구조 변환은 `preprocessing.build_common_document()`로 사용할 수 있습니다.
+정제·매핑·원문 복원은 `preprocessing.preprocess_document()`로 연결합니다.
+검수된 반복 머리말·꼬리말은 `preprocessing.select_model_input()`으로 입력에서 제외합니다.
+분할·청크 원문 복원은 `preprocessing.chunk_document()`와 `recover_chunk()`로 제공합니다.
+실제 대표 문서의 보존·복원 비교 결과와 재현 명령은
+[평가 README](evaluation/README.md#전처리-전후-비교)에 있습니다. 모델 성능 검증은 후속 작업입니다. 청크 크기와 겹침 범위는
 실제 파서/OCR 출력·모델 입력 예산을 확인한 뒤 결정합니다. 설계와 검증의 공통
 범위·임시 데이터 수명은 [공통 정책](docs/common_document_structure.md#shared-policies)을 따릅니다.
 
@@ -187,3 +192,50 @@ python -c "from parser.document_parser import parse_document; print(parse_docume
 - 현재 파서 응답은 내부 테스트용이며, 최종 AI 성공·실패 JSON 계약과의 통합은 후속 작업입니다.
 
 자세한 구현 현황과 테스트 결과는 `docs/document_parsing_ocr.md`를 참고합니다.
+
+### 공통 문서 구조 변환
+
+```python
+from parser.document_parser import parse_document
+from preprocessing import build_common_document
+
+document = build_common_document(parse_document("samples/test.pdf"))
+```
+
+기존 파서 응답은 유지하며 PDF·이미지 좌표계와 DOCX 구조 메타데이터를 추가합니다.
+실패는 기존 응답 그대로 전달하고, 성공은 원문·부모 관계·확인된 위치를 보존한
+내부 객체를 반환합니다. [형식별 규칙](docs/common_document_structure.md#8-실행용-파서-연동)과
+[합성 입출력](docs/examples/parser_document_structures.json)을 참고하세요.
+
+```bash
+python -m pip install pytest
+python -m pytest -q
+```
+
+### 텍스트 정제와 원문 복원
+
+```python
+from preprocessing import preprocess_document, recover_source
+
+result = preprocess_document(parsed, document_id="unique-attempt/document")
+# result["views"]의 complete 매핑에서 선택한 범위를 원문에 연결합니다.
+# recover_source(result, document_id=result["document_id"],
+#                element_id=element_id, cleaned_range={"start": start, "end": end})
+```
+
+기본값은 줄바꿈·NFC만 정규화하며 정렬 공백을 보존합니다. 일반 문장임을 검수한
+요소만 `prose_contexts={element_id: "검수 근거"}`로 지정합니다. 손상 매핑은 보존 원문에서
+재구성하며, 연결할 수 없는 뷰는 분할·추출에 사용하지 않습니다.
+[정제·복원 API와 검증](docs/text_cleaning_and_source_mapping.md#8-실행용-정제복원-api)을 참고하세요.
+
+검수된 템플릿의 전체 문구가 상·하단의 서로 다른 원본 페이지 두 개 이상에서 확인될 때만
+입력에서 제외합니다. 원문·정제 뷰·매핑은 유지합니다.
+[입력 선택 규칙과 API](docs/text_cleaning_and_source_mapping.md#10-검수된-반복-머리말꼬리말의-입력-제외)를 참고하세요.
+
+### 청크 생성과 원문 복원
+
+`chunk_document(cleaned, budget=..., measure=..., template=..., annotations=..., contexts=...)`는
+검수된 경계와 호출자 예산으로 분할하고 안전하게 나눌 수 없는 범위를 보류합니다.
+예산 미확정 상태는 모델 호출 준비 완료가 아닙니다. `recover_chunk()`는 원본 요소·범위로
+돌아가며 합성 구분자를 근거로 사용하지 않습니다.
+[분할 API·주석·계측 규칙](docs/document_chunking_rules.md#8-실행용-청크-api)을 참고하세요.
