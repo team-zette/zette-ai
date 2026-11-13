@@ -2840,5 +2840,48 @@
         }
       ]
     }
+  ],
+  "runtime_cases": [
+    {
+      "case_id": "verified_sentences",
+      "raw": "첫째. 둘째.",
+      "budget": 4,
+      "sentence_boundaries": [
+        4
+      ],
+      "expected_chunks": [
+        "첫째. ",
+        "둘째."
+      ],
+      "expected_deferred": []
+    },
+    {
+      "case_id": "protected_nfc_expansion",
+      "raw": "̈́",
+      "budget": 1,
+      "sentence_boundaries": [
+        1
+      ],
+      "expected_chunks": [],
+      "expected_deferred": [
+        {
+          "start": 0,
+          "end": 2
+        }
+      ]
+    },
+    {
+      "case_id": "unknown_sentence_boundaries",
+      "raw": "아주 긴 단일 문단",
+      "budget": 2,
+      "sentence_boundaries": [],
+      "expected_chunks": [],
+      "expected_deferred": [
+        {
+          "start": 0,
+          "end": 10
+        }
+      ]
+    }
   ]
 }

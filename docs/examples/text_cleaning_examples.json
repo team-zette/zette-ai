@@ -2807,5 +2807,87 @@
       "action": "preserve",
       "note": "같은 문구도 다른 원문 문단을 가리키므로 삭제·대표 위치 병합하지 않는다."
     }
+  ],
+  "runtime_cases": [
+    {
+      "case_id": "composed_whitespace_lines",
+      "raw": "A  \r\n \r\n\t\r\nB ",
+      "whitespace_mode": "prose",
+      "cleaned_text": "A\n\nB",
+      "probes": [
+        {
+          "cleaned_range": [
+            0,
+            4
+          ],
+          "evidence_quote": "A  \r\n \r\n\t\r\nB",
+          "mapping_precision": "exact"
+        },
+        {
+          "cleaned_range": [
+            1,
+            2
+          ],
+          "evidence_quote": "\r\n \r\n\t\r\n",
+          "mapping_precision": "expanded"
+        }
+      ]
+    },
+    {
+      "case_id": "combining_reorder",
+      "raw": "à̕ 😀",
+      "whitespace_mode": "preserve",
+      "cleaned_text": "à̕ 😀",
+      "probes": [
+        {
+          "cleaned_range": [
+            0,
+            1
+          ],
+          "evidence_quote": "à̕",
+          "mapping_precision": "expanded"
+        }
+      ]
+    },
+    {
+      "case_id": "nfc_independent_prefix",
+      "raw": " ̈́",
+      "whitespace_mode": "preserve",
+      "cleaned_text": " ̈́",
+      "probes": [
+        {
+          "cleaned_range": [
+            0,
+            1
+          ],
+          "evidence_quote": " ",
+          "mapping_precision": "exact"
+        },
+        {
+          "cleaned_range": [
+            1,
+            2
+          ],
+          "evidence_quote": "̈́",
+          "mapping_precision": "expanded"
+        }
+      ]
+    },
+    {
+      "case_id": "unconfirmed_layout",
+      "raw": "제출\t  1부 \n\n\n",
+      "whitespace_mode": "preserve",
+      "cleaned_text": "제출\t  1부 \n\n\n",
+      "probes": [
+        {
+          "cleaned_range": [
+            0,
+            7
+          ],
+          "evidence_quote": "제출\t  1부",
+          "mapping_precision": "exact"
+        }
+      ]
+    }
   ]
 }

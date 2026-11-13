@@ -127,6 +127,10 @@ def extract_image_text(file_path: str) -> dict:
 
     return {
         "page": 1,
+        "coordinate_system": {
+            "width": image.width, "height": image.height,
+            "unit": "pixel", "space": "original_image",
+        },
         "text": " ".join(block["text"] for block in blocks),
         "blocks": blocks,
     }

@@ -7,6 +7,25 @@ from parser.pdf_parser import extract_pdf_text
 from parser.errors import OCRError
 
 
+def test_numeric_conflict_warning_keeps_pdf_parser_payload():
+    from parser.pdf_parser import _detect_numeric_conflicts
+
+    native = [{
+        'text': 'Deadline 2027', 'bbox': [10, 10, 120, 30],
+        'source': 'native',
+    }]
+    ocr = [{
+        'text': 'Deadline 2028', 'bbox': [10, 10, 120, 30],
+        'source': 'ocr',
+    }]
+
+    assert _detect_numeric_conflicts(native, ocr) == [{
+        'type': 'NUMERIC_CONFLICT',
+        'native_text': 'Deadline 2027',
+        'ocr_text': 'Deadline 2028',
+    }]
+
+
 def test_distinct_dates_survive_full_pdf_extraction(tmp_path):
     pdf_path = tmp_path / 'dates.pdf'
     doc = pymupdf.open()
@@ -29,7 +48,7 @@ def test_rotated_ocr_bboxes_are_within_page(tmp_path, angle):
     try:
         font = ImageFont.truetype(font_path, 42)
     except OSError:
-        pytest.skip('Windows Arial font is unavailable')
+        font = ImageFont.load_default(size=42)
 
     image_path = tmp_path / 'text.png'
     image = Image.new('RGB', (850, 150), 'white')

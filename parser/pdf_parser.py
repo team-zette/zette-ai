@@ -548,6 +548,12 @@ def extract_pdf_text(file_path: str) -> list[dict]:
 
                 page_result = {
                     "page": page_number,
+                    "coordinate_system": {
+                        "width": page.cropbox.width,
+                        "height": page.cropbox.height,
+                        "unit": "point",
+                        "space": "unrotated_page",
+                    },
                     "text": "\n".join(
                         block["text"]
                         for block in blocks

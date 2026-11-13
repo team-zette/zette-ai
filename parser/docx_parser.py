@@ -9,7 +9,7 @@ from lxml import etree
 from parser.errors import ParserError
 
 
-def _get_text(paragraph) -> str:
+def _get_text(paragraph, *, strip: bool = True) -> str:
     """w:p 요소에서 텍스트를 추출하고 탭과 줄바꿈을 유지한다."""
     parts = []
     for node in paragraph.iter():
@@ -23,7 +23,8 @@ def _get_text(paragraph) -> str:
             parts.append("\t")
         elif node.tag == qn("w:br"):
             parts.append("\n")
-    return "".join(parts).strip()
+    text = "".join(parts)
+    return text.strip() if strip else text
 
 
 def _extract_row(row, location_prefix: str, row_index: int, blocks: list) -> None:
@@ -119,4 +120,126 @@ def extract_docx_text(file_path: str) -> dict:
     return {
         "text": "\n".join(block["text"] for block in blocks),
         "blocks": blocks,
+        "structure_nodes": _structure_nodes(document),
     }
+
+
+def _outline_level(paragraph, document):
+    """직접 속성 또는 스타일 상속으로 확인된 개요 수준만 사용한다."""
+    from docx.text.paragraph import Paragraph
+
+    properties = [paragraph.find(qn("w:pPr"))]
+    style = Paragraph(paragraph, document).style
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        properties.append(style.element.find(qn("w:pPr")))
+        style = style.base_style
+    for prop in properties:
+        level = None if prop is None else prop.find(qn("w:outlineLvl"))
+        if level is not None:
+            value = level.get(qn("w:val"), "")
+            return int(value) + 1 if value in {str(i) for i in range(9)} else None
+    return None
+
+
+def _table_cells(table):
+    """XML 격자·병합을 확인한다. 불완전한 표는 텍스트를 남기고 격자를 낮춘다."""
+    entries = []
+    active = {}
+    valid = True
+    grid = table.find(qn("w:tblGrid"))
+    columns = 0 if grid is None else len(grid.findall(qn("w:gridCol")))
+    def integer(node, default):
+        nonlocal valid
+        if node is None:
+            return default
+        try:
+            return int(node.get(qn("w:val")))
+        except (TypeError, ValueError):
+            valid = False
+            return default
+
+    for row_index, row in enumerate(table.findall(qn("w:tr"))):
+        before = row.find(qn("w:trPr") + "/" + qn("w:gridBefore"))
+        after = row.find(qn("w:trPr") + "/" + qn("w:gridAfter"))
+        column = integer(before, 0)
+        next_active = {}
+        for cell in row.findall(qn("w:tc")):
+            span = cell.find(qn("w:tcPr") + "/" + qn("w:gridSpan"))
+            width = integer(span, 1)
+            merge = cell.find(qn("w:tcPr") + "/" + qn("w:vMerge"))
+            horizontal = cell.find(qn("w:tcPr") + "/" + qn("w:hMerge"))
+            key = (column, width)
+            entry = {"xml": cell, "grid": {
+                "row": row_index, "column": column,
+                "row_span": 1, "column_span": width,
+            }, "covered": False}
+            entries.append(entry)
+            if width < 1 or column < 0 or horizontal is not None:
+                valid = False
+            if merge is not None:
+                value = merge.get(qn("w:val"), "continue")
+                if value == "restart":
+                    next_active[key] = entry
+                elif value == "continue" and key in active:
+                    # 실제 내용이 있는 continuation은 병합으로 숨기지 않는다.
+                    has_content = any(
+                        _get_text(p, strip=False)
+                        for p in cell.findall(qn("w:p"))
+                    ) or cell.find(qn("w:tbl")) is not None
+                    if has_content:
+                        valid = False
+                    else:
+                        anchor = active[key]
+                        anchor["grid"]["row_span"] += 1
+                        entry["covered"] = True
+                        next_active[key] = anchor
+                else:
+                    valid = False
+            column += width
+        omitted = integer(after, 0)
+        if columns == 0 or omitted < 0 or column + omitted != columns:
+            valid = False
+        active = next_active
+    if not valid:
+        for entry in entries:
+            entry["grid"] = None
+            entry["covered"] = False
+    return [entry for entry in entries if not entry["covered"]]
+
+
+def _structure_nodes(document) -> list[dict]:
+    nodes = []
+    paragraph_numbers = {node: index for index, node in enumerate(
+        document.element.body.iter(qn("w:p")))}
+    table_numbers = {node: index for index, node in enumerate(
+        document.element.body.iter(qn("w:tbl")))}
+
+    def add(kind, parent, text=None, **metadata):
+        node = {"ref": f"node_{len(nodes)}", "parent_ref": parent,
+                "kind": kind, "text": text, **metadata}
+        nodes.append(node)
+        return node
+
+    def walk(container, parent=None, table_number=None):
+        for child in container.iterchildren():
+            if child.tag == qn("w:p"):
+                level = _outline_level(child, document)
+                add("heading" if level else "paragraph", parent,
+                    _get_text(child, strip=False), heading_level=level,
+                    paragraph_index=paragraph_numbers[child], table_index=table_number)
+            elif child.tag == qn("w:tbl"):
+                number = table_numbers[child]
+                table = add("table", parent, table_index=number)
+                for entry in _table_cells(child):
+                    cell = entry["xml"]
+                    empty = (cell.find(qn("w:tbl")) is None and
+                             all(not _get_text(p, strip=False)
+                                 for p in cell.findall(qn("w:p"))))
+                    node = add("cell", table["ref"], "" if empty else None,
+                               table_index=number, grid=entry["grid"])
+                    if not empty:
+                        walk(cell, node["ref"], number)
+    walk(document.element.body)
+    return nodes
