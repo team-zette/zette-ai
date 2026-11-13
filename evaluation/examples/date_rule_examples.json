@@ -1,0 +1,1136 @@
+{
+  "description": "공개 합성 날짜 표현과 수작업 예상 후보. 실제 원문·Gemini 응답 아님.",
+  "result_schema_version": "1.0.0",
+  "cases": [
+    {
+      "case_id": "iso_date",
+      "synthetic": true,
+      "text": "2026-05-31",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-05-31",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-05-31",
+            "end_iso": "2026-05-31",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "dot_date",
+      "synthetic": true,
+      "text": "2026. 5. 31.",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026. 5. 31.",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-05-31",
+            "end_iso": "2026-05-31",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "korean_date",
+      "synthetic": true,
+      "text": "2026년 5월 31일",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-05-31",
+            "end_iso": "2026-05-31",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "slash_date",
+      "synthetic": true,
+      "text": "2026/5/31",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026/5/31",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-05-31",
+            "end_iso": "2026-05-31",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "datetime",
+      "synthetic": true,
+      "text": "2026-05-31 18:30",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30",
+          "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": "2026-05-31T18:30+09:00",
+            "end_iso": "2026-05-31T18:30+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "korean_time",
+      "synthetic": true,
+      "text": "2026년 5월 31일 오후 6시 30분",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일 오후 6시 30분",
+          "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": "2026-05-31T18:30+09:00",
+            "end_iso": "2026-05-31T18:30+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "midnight",
+      "synthetic": true,
+      "text": "2026년 5월 31일 오전 12:00",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일 오전 12:00",
+          "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": "2026-05-31T00:00+09:00",
+            "end_iso": "2026-05-31T00:00+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "noon",
+      "synthetic": true,
+      "text": "2026년 5월 31일 오후 12:00",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일 오후 12:00",
+          "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": "2026-05-31T12:00+09:00",
+            "end_iso": "2026-05-31T12:00+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "date_range",
+      "synthetic": true,
+      "text": "2026. 5. 1. ~ 2026. 5. 31.",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026. 5. 1. ~ 2026. 5. 31.",
+          "normalized_value": {
+            "date_type": "date_range",
+            "start_iso": "2026-05-01",
+            "end_iso": "2026-05-31",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "mixed_range",
+      "synthetic": true,
+      "text": "2026년 5월 1일부터 2026년 5월 31일 18:30까지",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 1일부터 2026년 5월 31일 18:30까지",
+          "normalized_value": {
+            "date_type": "date_range",
+            "start_iso": "2026-05-01",
+            "end_iso": "2026-05-31T18:30+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "datetime_range",
+      "synthetic": true,
+      "text": "2026-05-01 09:30~2026-05-01 18:30",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01 09:30~2026-05-01 18:30",
+          "normalized_value": {
+            "date_type": "date_range",
+            "start_iso": "2026-05-01T09:30+09:00",
+            "end_iso": "2026-05-01T18:30+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "open_start",
+      "synthetic": true,
+      "text": "2026년 5월 1일부터",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026년 5월 1일부터",
+          "normalized_value": {
+            "date_type": "open_ended",
+            "start_iso": "2026-05-01",
+            "end_iso": null,
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "open_end",
+      "synthetic": true,
+      "text": "2026년 5월 31일까지",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일까지",
+          "normalized_value": {
+            "date_type": "open_ended",
+            "start_iso": null,
+            "end_iso": "2026-05-31",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "ongoing",
+      "synthetic": true,
+      "text": "상시",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "상시",
+          "normalized_value": {
+            "date_type": "ongoing",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "first_come",
+      "synthetic": true,
+      "text": "선착순",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "선착순",
+          "normalized_value": {
+            "date_type": "first_come_first_served",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "budget",
+      "synthetic": true,
+      "text": "예산 소진 시까지",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "예산 소진 시까지",
+          "normalized_value": {
+            "date_type": "first_come_first_served",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "relative_days",
+      "synthetic": true,
+      "text": "선정 통보일로부터 10일 이내",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "선정 통보일로부터 10일 이내",
+          "normalized_value": {
+            "date_type": "relative_deadline",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null,
+            "relative_to_event": "선정 통보일",
+            "offset_value": 10,
+            "offset_unit": "day",
+            "boundary": "within"
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "relative_business_days",
+      "synthetic": true,
+      "text": "결과 통보일로부터 3영업일 이내",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "결과 통보일로부터 3영업일 이내",
+          "normalized_value": {
+            "date_type": "relative_deadline",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null,
+            "relative_to_event": "결과 통보일",
+            "offset_value": 3,
+            "offset_unit": "business_day",
+            "boundary": "within"
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "missing_year",
+      "synthetic": true,
+      "text": "5월 31일",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "5월 31일",
+          "normalized_value": {
+            "date_type": "ambiguous",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": [
+            "date_incomplete"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "missing_range_year",
+      "synthetic": true,
+      "text": "2026. 5. 1. ~ 5. 31.",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026. 5. 1. ~ 5. 31.",
+          "normalized_value": {
+            "date_type": "ambiguous",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": [
+            "date_incomplete"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "missing_both_years",
+      "synthetic": true,
+      "text": "5월 1일~5월 31일",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "5월 1일~5월 31일",
+          "normalized_value": {
+            "date_type": "ambiguous",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": [
+            "date_incomplete"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "partial_month",
+      "synthetic": true,
+      "text": "2026년 5월",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026년 5월",
+          "normalized_value": {
+            "date_type": "ambiguous",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": [
+            "date_incomplete"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "partial_year",
+      "synthetic": true,
+      "text": "2026년",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026년",
+          "normalized_value": {
+            "date_type": "ambiguous",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": [
+            "date_incomplete"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "short_end_day",
+      "synthetic": true,
+      "text": "2026년 5월 1일~31일",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026년 5월 1일~31일",
+          "normalized_value": {
+            "date_type": "ambiguous",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": [
+            "date_incomplete"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "invalid_date",
+      "synthetic": true,
+      "text": "2026-02-30",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-02-30",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "invalid_leap",
+      "synthetic": true,
+      "text": "2025-02-29",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2025-02-29",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "invalid_time",
+      "synthetic": true,
+      "text": "2026-05-31 25:00",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 25:00",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "reverse_range",
+      "synthetic": true,
+      "text": "2026-06-01~2026-05-01",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-06-01~2026-05-01",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "reverse_time",
+      "synthetic": true,
+      "text": "2026-05-01 18:30~2026-05-01 09:30",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01 18:30~2026-05-01 09:30",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "hour_only",
+      "synthetic": true,
+      "text": "2026년 5월 31일 18시",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일 18시",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "no_timezone",
+      "synthetic": true,
+      "text": "2026-05-31 18:30",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "valid_leap",
+      "synthetic": true,
+      "text": "2028-02-29",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2028-02-29",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2028-02-29",
+            "end_iso": "2028-02-29",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "weekday",
+      "synthetic": true,
+      "text": "2026년 5월 31일(일) 18:30까지",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일(일) 18:30까지",
+          "normalized_value": {
+            "date_type": "open_ended",
+            "start_iso": null,
+            "end_iso": "2026-05-31T18:30+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "multiple_schedules",
+      "synthetic": true,
+      "text": "접수 2026-05-01~2026-05-31, 발표 2026-06-10, 활동 2026-07-01~2026-08-01",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-05-01~2026-05-31",
+          "normalized_value": {
+            "date_type": "date_range",
+            "start_iso": "2026-05-01",
+            "end_iso": "2026-05-31",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        },
+        {
+          "source_text": "2026-06-10",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-06-10",
+            "end_iso": "2026-06-10",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        },
+        {
+          "source_text": "2026-07-01~2026-08-01",
+          "normalized_value": {
+            "date_type": "date_range",
+            "start_iso": "2026-07-01",
+            "end_iso": "2026-08-01",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "no_expression",
+      "synthetic": true,
+      "text": "자세한 사항은 별도 안내합니다.",
+      "timezone_name": null,
+      "expected": []
+    },
+    {
+      "case_id": "unsupported_natural_language",
+      "synthetic": true,
+      "text": "다음 달 말까지",
+      "timezone_name": null,
+      "expected": []
+    },
+    {
+      "case_id": "truncated_range",
+      "synthetic": true,
+      "text": "2026-05-01 ~",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-05-01 ~",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "unsupported_short_end",
+      "synthetic": true,
+      "text": "2026-05-01 ~ 20.",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-05-01 ~",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "unsupported_iso_seconds",
+      "synthetic": true,
+      "text": "2026-05-01T18:30:00+09:00",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "2026-05-01T18:30:00+09:00",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "malformed_minutes",
+      "synthetic": true,
+      "text": "2026-05-01 18:300",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01 18:300",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "numeric_offset",
+      "synthetic": true,
+      "text": "2026-05-01 18:30 +0800",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01 18:30 +0800",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "zulu_timezone",
+      "synthetic": true,
+      "text": "2026-05-31 18:30Z",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30Z",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "gmt_timezone",
+      "synthetic": true,
+      "text": "2026-05-31 18:30 GMT+00:00",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30 GMT+00:00",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "explicit_offset",
+      "synthetic": true,
+      "text": "2026-05-31 18:30+08:00",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30+08:00",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "relative_special_overlap",
+      "synthetic": true,
+      "text": "상시 접수일로부터 3일 이내",
+      "timezone_name": null,
+      "expected": [
+        {
+          "source_text": "상시 접수일로부터 3일 이내",
+          "normalized_value": {
+            "date_type": "relative_deadline",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null,
+            "relative_to_event": "상시 접수일",
+            "offset_value": 3,
+            "offset_unit": "day",
+            "boundary": "within"
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "explicit_zone_est",
+      "synthetic": true,
+      "text": "2026-05-31 18:30 EST",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30 EST",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "explicit_zone_pst",
+      "synthetic": true,
+      "text": "2026-05-31 18:30 PST",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30 PST",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "explicit_zone_europe_london",
+      "synthetic": true,
+      "text": "2026-05-31 18:30 Europe/London",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30 Europe/London",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "weekday_mismatch",
+      "synthetic": true,
+      "text": "2026년 5월 31일(월) 18:30",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일(월) 18:30",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "range_weekday_mismatch",
+      "synthetic": true,
+      "text": "2026-05-01(금)~2026-05-31(월)",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01(금)~2026-05-31(월)",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "version_like",
+      "synthetic": true,
+      "text": "버전 2026.05.31",
+      "timezone_name": "Asia/Seoul",
+      "expected": []
+    },
+    {
+      "case_id": "identifier_like",
+      "synthetic": true,
+      "text": "ID-2026-05-31",
+      "timezone_name": "Asia/Seoul",
+      "expected": []
+    },
+    {
+      "case_id": "revision_like",
+      "synthetic": true,
+      "text": "revision: 2026/05/31",
+      "timezone_name": "Asia/Seoul",
+      "expected": []
+    },
+    {
+      "case_id": "relative_absolute_korean",
+      "synthetic": true,
+      "text": "2026년 5월 31일로부터 3일 이내",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026년 5월 31일로부터 3일 이내",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "relative_absolute_iso",
+      "synthetic": true,
+      "text": "2026-05-31로부터 3일 이내",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31로부터 3일 이내",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "relative_numbered",
+      "synthetic": true,
+      "text": "1차 합격일로부터 3일 이내",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "1차 합격일로부터 3일 이내",
+          "normalized_value": {
+            "date_type": "relative_deadline",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null,
+            "relative_to_event": "1차 합격일",
+            "offset_value": 3,
+            "offset_unit": "day",
+            "boundary": "within"
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "iso_seconds_with_zone",
+      "synthetic": true,
+      "text": "2026-05-01 18:30:45+09:00",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01 18:30:45+09:00",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "iso_t_zulu",
+      "synthetic": true,
+      "text": "2026-05-01T18:30Z",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01T18:30Z",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "repeated_dates",
+      "synthetic": true,
+      "text": "접수 2026-05-01, 발표 2026-05-01",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-01",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-05-01",
+            "end_iso": "2026-05-01",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        },
+        {
+          "source_text": "2026-05-01",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-05-01",
+            "end_iso": "2026-05-01",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    },
+    {
+      "case_id": "relative_and_date",
+      "synthetic": true,
+      "text": "1차 합격일로부터 3일 이내, 발표 2026-06-01",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "1차 합격일로부터 3일 이내",
+          "normalized_value": {
+            "date_type": "relative_deadline",
+            "start_iso": null,
+            "end_iso": null,
+            "timezone": null,
+            "precision": "unknown",
+            "conflict_values": [],
+            "notes": null,
+            "relative_to_event": "1차 합격일",
+            "offset_value": 3,
+            "offset_unit": "day",
+            "boundary": "within"
+          },
+          "review_reasons": []
+        },
+        {
+          "source_text": "2026-06-01",
+          "normalized_value": {
+            "date_type": "exact_date",
+            "start_iso": "2026-06-01",
+            "end_iso": "2026-06-01",
+            "timezone": null,
+            "precision": "date",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
+        }
+      ]
+    }
+  ]
+}
