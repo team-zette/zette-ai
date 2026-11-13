@@ -161,7 +161,7 @@ B04의 158자는 기존 OCR이 인식한 텍스트입니다. 이 검증은 인�
 공개 합성 입력·예상 출력은 기존 [파서 구조 예시](../docs/examples/parser_document_structures.json),
 [정제 예시](../docs/examples/text_cleaning_examples.json),
 [분할 예시](../docs/examples/document_chunking_examples.json)의 실행용 사례를 재사용합니다.
-전체 pytest 155건(건너뜀 0, 기존 SWIG 경고 5개), 공개 검증기 6개,
+전체 pytest 218건(건너뜀 0, 기존 SWIG 경고 5개), 공개 검증기 6개,
 비공개 데이터셋 12문서·309항목 정합성 검증이 통과했습니다.
 현재 브랜치에는 Gemini 실행 모듈이 없으므로 모델 호출 회귀는 대상이 없습니다.
 프롬프트 합성 예상 응답·성공/실패 계약의 오프라인 검증은 공개 검증기에 포함됩니다.

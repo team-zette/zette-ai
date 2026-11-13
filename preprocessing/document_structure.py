@@ -41,6 +41,54 @@ def _address(grid):
     return start if start == end else f"{start}:{end}"
 
 
+def _warning_source_refs(page_index, part, warning):
+    """경고가 가리키는 파서 페이지·블록 참조를 확인 가능한 범위에서 만든다."""
+    if isinstance(warning.get("source_refs"), list):
+        refs = [ref for ref in warning["source_refs"]
+                if isinstance(ref, str) and ref]
+        if refs:
+            return refs
+
+    if isinstance(warning.get("source_ref"), str) and warning["source_ref"]:
+        return [warning["source_ref"]]
+
+    blocks = part.get("blocks", [])
+    refs = []
+    for text_key, source in (("native_text", "native"), ("ocr_text", "ocr")):
+        text = warning.get(text_key)
+        if not isinstance(text, str):
+            continue
+        matches = [index for index, block in enumerate(blocks)
+                   if block.get("source") == source and
+                   block.get("text") == text]
+        # 같은 문자열이 여러 번 있으면 어느 블록인지 추측하지 않는다.
+        if len(matches) == 1:
+            refs.append(f"pages[{page_index}].blocks[{matches[0]}]")
+
+    return refs or [f"pages[{page_index}]"]
+
+
+def _common_ocr_warnings(pages):
+    """PDF 페이지 경고를 원문 페이지와 파서 참조에 연결해 깊은 복사한다."""
+    warnings = []
+    for page_index, part in enumerate(pages):
+        raw_warnings = part.get("ocr_warnings", [])
+        if not isinstance(raw_warnings, list):
+            continue
+        page = part.get("page") if type(part.get("page")) is int else None
+        for raw_warning in raw_warnings:
+            if not isinstance(raw_warning, dict):
+                # 현재 PDF 파서는 객체만 내보내지만, 알 수 없는 경고도 버리지 않는다.
+                warnings.append(deepcopy(raw_warning))
+                continue
+            warning = deepcopy(raw_warning)
+            warning.setdefault("page", page)
+            warning["source_refs"] = _warning_source_refs(
+                page_index, part, raw_warning)
+            warnings.append(warning)
+    return warnings
+
+
 def build_common_document(parsed: dict) -> dict:
     """parse_document 성공값을 공통 객체로, 실패값을 변경 없이 복사한다.
 
@@ -56,6 +104,10 @@ def build_common_document(parsed: dict) -> dict:
         raise ValueError("지원하지 않는 파서 형식입니다.")
     output = {"document_structure_version": "0.1.0", "file_type": file_type,
               "order_status": "unknown", "surfaces": [], "elements": []}
+    if file_type == "pdf":
+        ocr_warnings = _common_ocr_warnings(parsed.get("pages", []))
+        if ocr_warnings:
+            output["ocr_warnings"] = ocr_warnings
 
     def add(ref, text, position, method="text", kind="paragraph",
             parent=None, heading=None, grid=None):

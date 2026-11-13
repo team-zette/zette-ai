@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 from parser.document_parser import parse_document
 from parser.docx_parser import _get_text, _extract_table
-from preprocessing import build_common_document
+from preprocessing import build_common_document, chunk_document, clean_document
 
 
 def position(element):
@@ -152,6 +152,72 @@ def test_image_original_pixels(tmp_path, monkeypatch):
     assert position(output["elements"][0])["region"]["x"] == 5
 
 
+def test_pdf_ocr_warnings_preserve_pages_and_source_refs():
+    parsed = {
+        "status": "success",
+        "file_type": "pdf",
+        "pages": [
+            {
+                "page": 1,
+                "coordinate_system": {
+                    "width": 600, "height": 800,
+                    "unit": "point", "space": "unrotated_page",
+                },
+                "blocks": [
+                    {"text": "마감일 2027", "bbox": [40, 40, 180, 60],
+                     "source": "native"},
+                    {"text": "마감일 2028", "bbox": [40, 40, 180, 60],
+                     "source": "ocr"},
+                ],
+                "ocr_warnings": [{
+                    "type": "NUMERIC_CONFLICT",
+                    "native_text": "마감일 2027",
+                    "ocr_text": "마감일 2028",
+                }],
+            },
+            {
+                "page": 2,
+                "coordinate_system": {
+                    "width": 600, "height": 800,
+                    "unit": "point", "space": "unrotated_page",
+                },
+                "blocks": [{"text": "기존 텍스트", "bbox": [40, 40, 120, 60],
+                            "source": "native"}],
+                "ocr_warnings": [{
+                    "type": "PARTIAL_OCR_FAILURE",
+                    "message": "이미지 OCR에 실패해 일부 텍스트가 누락될 수 있습니다.",
+                }],
+            },
+        ],
+    }
+    before = deepcopy(parsed)
+
+    output = build_common_document(parsed)
+
+    assert parsed == before
+    assert output["ocr_warnings"] == [
+        {
+            "type": "NUMERIC_CONFLICT",
+            "native_text": "마감일 2027",
+            "ocr_text": "마감일 2028",
+            "page": 1,
+            "source_refs": [
+                "pages[0].blocks[0]", "pages[0].blocks[1]"],
+        },
+        {
+            "type": "PARTIAL_OCR_FAILURE",
+            "message": "이미지 OCR에 실패해 일부 텍스트가 누락될 수 있습니다.",
+            "page": 2,
+            "source_refs": ["pages[1]"],
+        },
+    ]
+
+    cleaned = clean_document(output, document_id="synthetic-pdf")
+    chunked = chunk_document(cleaned, budget=1000, measure=len)
+    assert cleaned["document"]["ocr_warnings"] == output["ocr_warnings"]
+    assert chunked["document"]["ocr_warnings"] == output["ocr_warnings"]
+
+
 def test_hwp_section_records(tmp_path):
     from io import BytesIO
     def record(text):
@@ -201,6 +267,7 @@ def test_legacy_and_failure(tmp_path):
         assert_structure(output)
         assert output["elements"][0]["text"] == data["text"]
         assert output["surfaces"] == []
+        assert "ocr_warnings" not in output
         assert position(output["elements"][0])["page"] is None
     parsed = {"status": "success", "file_type": "docx", "result": {
         "blocks": [{"type": "table_row", "location": "table_1_row_1", "text": "A | B"}]}}
