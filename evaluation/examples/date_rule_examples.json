@@ -1131,6 +1131,51 @@
           "review_reasons": []
         }
       ]
+    },
+    {
+      "case_id": "parenthesized_zone_est",
+      "synthetic": true,
+      "text": "2026-05-31 18:30 (EST)",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30 (EST)",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "parenthesized_zone_pst",
+      "synthetic": true,
+      "text": "2026-05-31 18:30 (PST)",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30 (PST)",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "parenthesized_zone_europe_london",
+      "synthetic": true,
+      "text": "2026-05-31 18:30 (Europe/London)",
+      "timezone_name": "Asia/Seoul",
+      "expected": [
+        {
+          "source_text": "2026-05-31 18:30 (Europe/London)",
+          "normalized_value": null,
+          "review_reasons": [
+            "normalization_uncertain"
+          ]
+        }
+      ]
     }
   ]
 }

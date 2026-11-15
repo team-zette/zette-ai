@@ -15,12 +15,23 @@ from __future__ import annotations
 import re
 from typing import Callable, Iterable
 
+from ai.date_value_utils import canonical_iso
+
 # '1차 모집', '2차 접수', '3차 신청'
 ROUND_PATTERN = re.compile(r"(\d+)\s*차\s*(?:모집|접수|신청)")
 
-# 같은 제출 의무인지 비교할 때 날짜 부분은 무시한다.
+# 같은 제출 의무인지 비교할 때 한국어 날짜와 ISO 날짜·일시 부분은 무시한다.
 DATE_PATTERN = re.compile(
-    r"20\d{2}년\s*\d{1,2}월\s*\d{1,2}일(?:\s*\d{1,2}:\d{2})?"
+    r"(?:"
+    r"20\d{2}년\s*\d{1,2}월\s*\d{1,2}일"
+    r"(?:\s*\([월화수목금토일]\))?"
+    r"(?:\s*(?:오전|오후)?\s*\d{1,2}"
+    r"(?::\d{1,2}|시(?:\s*\d{1,2}\s*분)?))?"
+    r"|"
+    r"(?<!\d)20\d{2}-\d{1,2}-\d{1,2}"
+    r"(?:[T\s]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?"
+    r"(?:Z|[+-]\d{2}:?\d{2})?)?"
+    r")"
 )
 
 # '본문:', '일정 안내:'처럼 같은 내용을 다른 위치에서 반복할 때 붙는 머리말
@@ -238,6 +249,8 @@ def grounded_date_sources(
     paragraphs: list,
     candidates: Iterable,
     contains: Callable[[str, str], bool] = _default_contains,
+    *,
+    allow_open_ended: bool = False,
 ) -> dict[str, list[tuple[int, str]]]:
     """원문에 실제로 존재하는 날짜 후보를 ISO 값 → [(문단 번호, 후보 원문)]으로 모은다."""
     result: dict[str, list[tuple[int, str]]] = {}
@@ -253,28 +266,51 @@ def grounded_date_sources(
         if not isinstance(location, dict) or not isinstance(value, dict):
             continue
 
-        index = location.get("paragraph_index")
-        paragraph = _paragraph_text(paragraphs, index)
+        indices = candidate.get("input_indices")
+        if not (
+            isinstance(indices, list)
+            and indices
+            and all(type(index) is int for index in indices)
+        ):
+            index = candidate.get("input_index")
+            if type(index) is not int:
+                index = location.get("paragraph_index")
+            indices = [index] if type(index) is int else []
 
-        if (
-            paragraph is None
-            or not isinstance(source_text, str)
-            or not source_text.strip()
-            or not contains(paragraph, source_text)
+        if not isinstance(source_text, str) or not source_text.strip():
+            continue
+
+        date_type = value.get("date_type")
+        if date_type not in EXACT_DATE_TYPES and not (
+            allow_open_ended and date_type == "open_ended"
         ):
             continue
 
-        if value.get("date_type") not in EXACT_DATE_TYPES:
-            continue
+        verify_original_location = (
+            "input_indices" in candidate or type(candidate.get("input_index")) is int
+        )
+        for index in dict.fromkeys(indices):
+            paragraph_object = _paragraph(paragraphs, index)
+            paragraph = _paragraph_text(paragraphs, index)
+            if (
+                paragraph_object is None
+                or (
+                    verify_original_location
+                    and paragraph_object.get("source_location") != location
+                )
+                or paragraph is None
+                or not contains(paragraph, source_text)
+            ):
+                continue
+            for key in ("start_iso", "end_iso"):
+                iso = value.get(key)
 
-        for key in ("start_iso", "end_iso"):
-            iso = value.get(key)
+                if isinstance(iso, str):
+                    for comparable in dict.fromkeys((iso, canonical_iso(iso))):
+                        sources = result.setdefault(comparable, [])
 
-            if isinstance(iso, str):
-                sources = result.setdefault(iso, [])
-
-                if (index, source_text) not in sources:
-                    sources.append((index, source_text))
+                        if (index, source_text) not in sources:
+                            sources.append((index, source_text))
 
     return result
 
@@ -285,6 +321,8 @@ def classify_conflict_dates(
     item_index,
     values: Iterable[str],
     contains: Callable[[str, str], bool] = _default_contains,
+    *,
+    allow_open_ended: bool = False,
 ) -> tuple[list[str], list[str]]:
     """충돌 날짜를 검사해 (원문 근거 없음, 다른 제출 의무) 목록을 반환한다.
 
@@ -293,17 +331,23 @@ def classify_conflict_dates(
     하나의 충돌로 묶이지 않는다. 두 목록이 모두 비어 있어야 유효하다.
     """
     values = list(values)
-    sources = grounded_date_sources(paragraphs, candidates, contains)
+    sources = grounded_date_sources(
+        paragraphs,
+        candidates,
+        contains,
+        allow_open_ended=allow_open_ended,
+    )
 
-    missing = [value for value in values if value not in sources]
-    present = [value for value in values if value in sources]
+    lookup = {value: canonical_iso(value) for value in values}
+    missing = [value for value in values if lookup[value] not in sources]
+    present = [value for value in values if lookup[value] in sources]
 
     if not present:
         return missing, []
 
     def keys_of(value):
         keys = set()
-        for index, text in sources[value]:
+        for index, text in sources[lookup[value]]:
             key = obligation_key(paragraphs, index, text)
             if key is not None:
                 keys.add(key)
@@ -314,7 +358,7 @@ def classify_conflict_dates(
     # 항목 문단에 있는 충돌 날짜의 절을 항목의 의무로 본다.
     item_keys = set()
     for value in present:
-        for index, text in sources[value]:
+        for index, text in sources[lookup[value]]:
             if index == item_index:
                 key = obligation_key(paragraphs, index, text)
                 if key is not None:

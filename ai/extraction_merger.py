@@ -1,0 +1,782 @@
+"""규칙 날짜 후보와 Gemini 중간 결과를 review-first 정책으로 결합한다."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass
+import re
+from typing import Any
+
+from ai.extraction_errors import ExtractionInputError, OutputValidationError
+from ai.date_value_utils import iso_equal
+from ai.extraction_normalizer import FIELDS, normalize_extraction
+from ai.extraction_validator import validate_cross_field_consistency, validate_grounding
+from ai.schedule_context import obligation_key, referenced_paragraphs
+from ai.text_utils import contains_text, locate_text
+from extraction.merge_policy import DateCandidatePolicy, MergeDecisionCode
+
+
+DATE_FIELDS = {"periods", "final_deadlines"}
+DATE_FIELD_ORDER = ("periods", "final_deadlines")
+DATE_VALUE_KEYS = (
+    "start_iso",
+    "end_iso",
+    "precision",
+    "timezone",
+    "relative_to_event",
+    "offset_value",
+    "offset_unit",
+    "boundary",
+)
+DATE_CONTEXT = re.compile(
+    r"마감|기한|일정|기간|접수|신청|제출|발표|통보|"
+    r"deadline|due|close|date|period|schedule|submit",
+    re.IGNORECASE,
+)
+MONTH_NAMES = (
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+)
+SOURCE_ZONE = re.compile(
+    r"\b(?:UTC|GMT|KST|EST|EDT|PST|PDT|CST|CDT|MST|MDT)\b"
+    r"|\b[A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)*\b",
+    re.IGNORECASE,
+)
+KNOWN_ZONE_OFFSETS = {
+    "asia/seoul": {"+09:00"},
+    "kst": {"+09:00"},
+    "est": {"-05:00"},
+    "edt": {"-04:00"},
+    "pst": {"-08:00"},
+    "pdt": {"-07:00"},
+    "cst": {"-06:00"},
+    "cdt": {"-05:00"},
+    "mst": {"-07:00"},
+    "mdt": {"-06:00"},
+    "europe/london": {"+00:00", "+01:00", "Z"},
+    "utc": {"+00:00", "Z"},
+    "gmt": {"+00:00", "Z"},
+}
+RELATIVE_UNITS = {
+    "day": r"(?:일|days?)",
+    "business_day": r"(?:영업일|business\s+days?)",
+    "week": r"(?:주|weeks?)",
+    "month": r"(?:개월|months?)",
+}
+RELATIVE_BOUNDARIES = {
+    "within": r"(?:이내|within)",
+    "before": r"(?:전|before)",
+    "after": r"(?:후|after)",
+}
+
+
+@dataclass(frozen=True)
+class HybridMergeResult:
+    """사용자 결과와 응답 밖 내부 결합 추적을 분리한다."""
+
+    result: dict[str, Any]
+    merge_trace: dict[str, Any]
+
+
+def _candidate_indices(candidate: dict[str, Any], paragraphs: list[dict]) -> tuple[int, ...]:
+    location = candidate.get("source_location")
+    if not isinstance(location, dict):
+        return ()
+    aliases = candidate.get("input_indices")
+    if isinstance(aliases, list) and aliases and all(type(index) is int for index in aliases):
+        selected = tuple(dict.fromkeys(aliases))
+        verify_location = True
+    else:
+        index = candidate.get("input_index")
+        verify_location = type(index) is int
+        if not verify_location:
+            index = location.get("paragraph_index")
+        selected = (index,) if type(index) is int else ()
+    return tuple(
+        index
+        for index in selected
+        if 0 <= index < len(paragraphs)
+        and isinstance(paragraphs[index], dict)
+        and (
+            not verify_location
+            or paragraphs[index].get("source_location") == location
+        )
+    )
+
+
+def _candidates_at(
+    candidates: list[dict[str, Any]],
+    paragraphs: list[dict],
+    paragraph_index: int,
+    evidence_quote: str,
+) -> list[dict[str, Any]]:
+    located = []
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        source_text = candidate.get("source_text")
+        if (
+            paragraph_index in _candidate_indices(candidate, paragraphs)
+            and isinstance(source_text, str)
+            and source_text
+            and (
+                contains_text(evidence_quote, source_text)
+                or contains_text(source_text, evidence_quote)
+            )
+        ):
+            located.append(candidate)
+    return located
+
+
+def _referenced_candidates(
+    candidates: list[dict[str, Any]],
+    paragraphs: list[dict],
+    paragraph_index: int,
+) -> list[dict[str, Any]]:
+    referenced = set(referenced_paragraphs(paragraphs, paragraph_index))
+    return [
+        candidate
+        for candidate in candidates
+        if isinstance(candidate, dict)
+        and referenced.intersection(_candidate_indices(candidate, paragraphs))
+        and isinstance(candidate.get("source_text"), str)
+        and any(
+            contains_text(paragraphs[index].get("text", ""), candidate["source_text"])
+            for index in referenced.intersection(_candidate_indices(candidate, paragraphs))
+        )
+    ]
+
+
+def _target_candidates(
+    candidates: list[dict[str, Any]],
+    paragraphs: list[dict],
+    paragraph_index: int,
+    evidence_quote: str,
+    field_name: str,
+) -> list[dict[str, Any]]:
+    located = _candidates_at(candidates, paragraphs, paragraph_index, evidence_quote)
+    if field_name == "required_actions":
+        for candidate in _referenced_candidates(candidates, paragraphs, paragraph_index):
+            if candidate not in located:
+                located.append(candidate)
+    return located
+
+
+def _resolved_input_index(
+    paragraphs: list[dict],
+    paragraph_index: Any,
+    evidence_quote: Any,
+) -> int | None:
+    if type(paragraph_index) is not int or not isinstance(evidence_quote, str):
+        return None
+    if (
+        0 <= paragraph_index < len(paragraphs)
+        and locate_text(paragraphs[paragraph_index].get("text", ""), evidence_quote)
+        is not None
+    ):
+        return paragraph_index
+    matches = [
+        index
+        for index, paragraph in enumerate(paragraphs)
+        if isinstance(paragraph, dict)
+        and locate_text(paragraph.get("text", ""), evidence_quote) is not None
+    ]
+    return matches[0] if len(matches) == 1 else paragraph_index
+
+
+def _date_values_compatible(
+    gemini: Any,
+    rule: Any,
+    *,
+    allow_deadline_boundary: bool = False,
+) -> bool:
+    if not isinstance(gemini, dict) or not isinstance(rule, dict):
+        return False
+    gemini_type = gemini.get("date_type")
+    rule_type = rule.get("date_type")
+    regular_type = (
+        gemini_type == rule_type
+        or (rule_type == "exact_date" and gemini_type == "time_unspecified")
+    )
+    deadline_boundary = (
+        allow_deadline_boundary
+        and rule_type == "open_ended"
+        and rule.get("start_iso") is None
+        and isinstance(rule.get("end_iso"), str)
+        and gemini_type in {"exact_date", "exact_datetime", "time_unspecified"}
+        and iso_equal(gemini.get("start_iso"), rule.get("end_iso"))
+        and iso_equal(gemini.get("end_iso"), rule.get("end_iso"))
+    )
+    if not (regular_type or deadline_boundary):
+        return False
+    for key in DATE_VALUE_KEYS:
+        if deadline_boundary and key in {"start_iso", "end_iso"}:
+            continue
+        gemini_value = gemini.get(key)
+        rule_value = rule.get(key)
+        if key in {"timezone", "relative_to_event", "offset_value", "offset_unit", "boundary"}:
+            if gemini_value is not None and gemini_value != rule_value:
+                return False
+        elif key in {"start_iso", "end_iso"}:
+            if not iso_equal(gemini_value, rule_value):
+                return False
+        elif gemini_value != rule_value:
+            return False
+    return True
+
+
+def _add_review(raw: dict[str, Any], reasons: list[str], note: str) -> None:
+    existing = raw.get("review_reasons", [])
+    if not isinstance(existing, list):
+        raise OutputValidationError(
+            "review_reasons는 배열이어야 합니다.",
+            reason="INVALID_STRUCTURE",
+        )
+    raw["review_reasons"] = list(dict.fromkeys(existing + reasons))
+    current_note = raw.get("review_note")
+    notes = [
+        value
+        for value in (current_note, note)
+        if isinstance(value, str) and value.strip()
+    ]
+    raw["review_note"] = " ".join(dict.fromkeys(notes))
+
+
+def _ambiguous_date() -> dict[str, Any]:
+    return {
+        "date_type": "ambiguous",
+        "start_iso": None,
+        "end_iso": None,
+        "timezone": None,
+        "precision": "unknown",
+        "conflict_values": [],
+        "notes": "규칙 후보와 Gemini 정규화가 일치하지 않아 값을 선택하지 않음.",
+    }
+
+
+def _iso_supported_by_quote(value: str, quote: str) -> bool:
+    match = re.match(
+        r"^(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})"
+        r"(?:T(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}))?",
+        value,
+    )
+    if match is None:
+        return False
+    year = int(match["year"])
+    month = int(match["month"])
+    day = int(match["day"])
+    if not 1 <= month <= 12 or not 1 <= day <= 31:
+        return False
+    numeric = re.search(
+        rf"(?<![0-9]){year}\s*(?:년\s*)?[-./ ]\s*0?{month}"
+        rf"\s*(?:월\s*)?[-./ ]\s*0?{day}(?:일)?(?![0-9])",
+        quote,
+    )
+    korean = re.search(
+        rf"(?<![0-9]){year}년\s*0?{month}월\s*0?{day}일",
+        quote,
+    )
+    english = re.search(
+        rf"(?:{MONTH_NAMES[month - 1]}\s+0?{day}|0?{day}\s+{MONTH_NAMES[month - 1]})"
+        rf"(?:st|nd|rd|th)?[,]?\s+{year}(?![0-9])",
+        quote,
+        re.IGNORECASE,
+    )
+    if not (numeric or korean or english):
+        return False
+    if match["hour"] is None:
+        return True
+    hour = int(match["hour"])
+    minute = int(match["minute"])
+    return bool(
+        re.search(rf"(?<![0-9])0?{hour}:{minute:02d}(?![0-9])", quote)
+        or re.search(rf"(?<![0-9])0?{hour}시\s*0?{minute}분", quote)
+    )
+
+
+def _timezone_supported_by_quote(value: dict[str, Any], quote: str) -> bool:
+    timezone_name = value.get("timezone")
+    source_zones = {match.group(0).lower() for match in SOURCE_ZONE.finditer(quote)}
+    source_offsets = set(
+        re.findall(r"(?:\bZ\b|(?<![0-9])[+-][0-9]{2}:[0-9]{2}(?![0-9]))", quote)
+    )
+    normalized_offsets = {
+        match.group(1)
+        for boundary in (value.get("start_iso"), value.get("end_iso"))
+        if isinstance(boundary, str)
+        for match in [re.search(r"(Z|[+-][0-9]{2}:[0-9]{2})$", boundary)]
+        if match is not None
+    }
+    if timezone_name is None:
+        if source_zones:
+            return False
+        return not normalized_offsets or normalized_offsets <= source_offsets
+    if not isinstance(timezone_name, str) or not timezone_name:
+        return False
+    normalized_zone = timezone_name.lower()
+    aliases = {normalized_zone}
+    if normalized_zone == "asia/seoul":
+        aliases.add("kst")
+    timezone_is_offset = re.fullmatch(r"[+-][0-9]{2}:[0-9]{2}", timezone_name)
+    timezone_is_utc_offset = re.fullmatch(
+        r"(?:UTC|GMT)[+-][0-9]{2}:[0-9]{2}",
+        timezone_name,
+        re.IGNORECASE,
+    )
+    if timezone_is_offset:
+        if timezone_name not in source_offsets:
+            return False
+    elif timezone_is_utc_offset:
+        if timezone_name.lower() not in quote.lower():
+            return False
+    elif not (aliases & source_zones):
+        return False
+    allowed_offsets = KNOWN_ZONE_OFFSETS.get(normalized_zone)
+    if normalized_offsets and allowed_offsets is not None:
+        return normalized_offsets <= allowed_offsets
+    if normalized_offsets and allowed_offsets is None:
+        return normalized_offsets <= source_offsets
+    return True
+
+
+def _relative_base_evidence(value: dict[str, Any], quote: str) -> bool:
+    event = value.get("relative_to_event")
+    offset = value.get("offset_value")
+    return (
+        isinstance(event, str)
+        and event.lower() in quote.lower()
+        and type(offset) is int
+        and re.search(rf"(?<![0-9]){offset}(?![0-9])", quote) is not None
+    )
+
+
+def _relative_unit_supported(unit: Any, quote: str) -> bool:
+    if unit == "day" and re.search(r"영업일|business\s+days?", quote, re.IGNORECASE):
+        return False
+    pattern = RELATIVE_UNITS.get(unit)
+    return pattern is not None and re.search(pattern, quote, re.IGNORECASE) is not None
+
+
+def _base_date_evidence(value: dict[str, Any], quote: str) -> bool:
+    date_type = value.get("date_type")
+    if date_type in {
+        "exact_date",
+        "exact_datetime",
+        "date_range",
+        "open_ended",
+        "time_unspecified",
+    }:
+        boundaries = list(
+            dict.fromkeys(
+                boundary
+                for boundary in (value.get("start_iso"), value.get("end_iso"))
+                if isinstance(boundary, str)
+            )
+        )
+        return bool(boundaries) and all(
+            _iso_supported_by_quote(boundary, quote) for boundary in boundaries
+        )
+    if date_type == "relative_deadline":
+        return _relative_base_evidence(value, quote)
+    return False
+
+
+def _direct_date_evidence(value: dict[str, Any], quote: str) -> bool:
+    date_type = value.get("date_type")
+    if date_type in {"exact_date", "exact_datetime", "date_range", "open_ended", "time_unspecified"}:
+        boundaries = list(
+            dict.fromkeys(
+                boundary
+                for boundary in (value.get("start_iso"), value.get("end_iso"))
+                if isinstance(boundary, str)
+            )
+        )
+        return bool(boundaries) and all(
+            _iso_supported_by_quote(boundary, quote) for boundary in boundaries
+        ) and _timezone_supported_by_quote(value, quote)
+    if date_type == "relative_deadline":
+        boundary_pattern = RELATIVE_BOUNDARIES.get(value.get("boundary"))
+        return (
+            _relative_base_evidence(value, quote)
+            and _relative_unit_supported(value.get("offset_unit"), quote)
+            and boundary_pattern is not None
+            and re.search(boundary_pattern, quote, re.IGNORECASE) is not None
+        )
+    if date_type == "ongoing":
+        return "상시" in quote or "ongoing" in quote.lower()
+    if date_type == "first_come_first_served":
+        return "선착순" in quote or "first come" in quote.lower()
+    if date_type == "ambiguous":
+        return DATE_CONTEXT.search(quote) is not None
+    return False
+
+
+def _date_target(raw: dict[str, Any], field_name: str) -> dict[str, Any] | None:
+    value = raw.get("normalized_value")
+    if field_name == "required_actions":
+        return value.get("due_date") if isinstance(value, dict) else None
+    return value if field_name in DATE_FIELDS and isinstance(value, dict) else None
+
+
+def _set_date_target(
+    raw: dict[str, Any],
+    field_name: str,
+    value: dict[str, Any] | None,
+) -> None:
+    if field_name == "required_actions":
+        normalized = raw.get("normalized_value")
+        if isinstance(normalized, dict):
+            normalized["due_date"] = value
+    else:
+        raw["normalized_value"] = value
+
+
+def _prepare_review_first(
+    intermediate: dict[str, Any],
+    document_input: dict[str, Any],
+) -> dict[str, Any]:
+    if not isinstance(intermediate, dict):
+        raise OutputValidationError(
+            "중간 결과는 JSON 객체여야 합니다.",
+            reason="INVALID_STRUCTURE",
+        )
+    if not isinstance(document_input, dict):
+        raise ExtractionInputError(
+            "document_input은 객체여야 합니다.",
+            reason="INVALID_DOCUMENT_INPUT",
+        )
+    prepared = deepcopy(intermediate)
+    fields = prepared.get("fields")
+    paragraphs = document_input.get("paragraphs")
+    candidates = document_input.get("date_candidates", [])
+    if not isinstance(fields, dict) or not isinstance(paragraphs, list):
+        return prepared
+    if not isinstance(candidates, list):
+        raise ExtractionInputError(
+            "date_candidates는 배열이어야 합니다.",
+            reason="INVALID_DATE_CANDIDATES",
+        )
+
+    for field_name in (*DATE_FIELD_ORDER, "required_actions"):
+        raw_items = fields.get(field_name)
+        if not isinstance(raw_items, list):
+            continue
+        for raw in raw_items:
+            if not isinstance(raw, dict) or raw.get("item_status") != "present":
+                continue
+            gemini_value = _date_target(raw, field_name)
+            if not isinstance(gemini_value, dict) or gemini_value.get("date_type") == "conflict":
+                continue
+            paragraph_index = _resolved_input_index(
+                paragraphs,
+                raw.get("paragraph_index"),
+                raw.get("evidence_quote"),
+            )
+            quote = raw.get("evidence_quote")
+            if type(paragraph_index) is not int or not isinstance(quote, str):
+                continue
+            located = _target_candidates(
+                candidates,
+                paragraphs,
+                paragraph_index,
+                quote,
+                field_name,
+            )
+            matching = [
+                candidate
+                for candidate in located
+                if _date_values_compatible(
+                    gemini_value,
+                    candidate.get("normalized_value"),
+                    allow_deadline_boundary=field_name
+                    in {"final_deadlines", "required_actions"},
+                )
+            ]
+            if matching:
+                candidate_reasons = list(
+                    dict.fromkeys(
+                        reason
+                        for candidate in matching
+                        for reason in candidate.get("review_reasons", [])
+                        if isinstance(reason, str)
+                    )
+                )
+                candidate_notes = " ".join(
+                    dict.fromkeys(
+                        note
+                        for candidate in matching
+                        for note in (candidate.get("review_note"),)
+                        if isinstance(note, str) and note
+                    )
+                )
+                if candidate_reasons:
+                    _add_review(
+                        raw,
+                        candidate_reasons,
+                        candidate_notes or "규칙 날짜 후보의 검토 신호를 보존함.",
+                    )
+                continue
+            if located:
+                _set_date_target(raw, field_name, _ambiguous_date())
+                _add_review(
+                    raw,
+                    ["normalization_uncertain"],
+                    "같은 원문 표현의 규칙 후보와 Gemini 정규화가 달라 어느 값도 선택하지 않음.",
+                )
+            else:
+                if _direct_date_evidence(gemini_value, quote):
+                    _add_review(
+                        raw,
+                        ["normalization_uncertain"],
+                        "직접 원문 근거는 있으나 독립 규칙 정규화 후보가 없어 확인이 필요함.",
+                    )
+                elif _base_date_evidence(gemini_value, quote):
+                    _set_date_target(raw, field_name, _ambiguous_date())
+                    _add_review(
+                        raw,
+                        ["normalization_uncertain"],
+                        "원문의 날짜 표현과 Gemini의 시간대 또는 상대기한 구성요소가 일치하지 않아 값을 선택하지 않음.",
+                    )
+                elif field_name in DATE_FIELDS and DATE_CONTEXT.search(quote):
+                    raw["item_status"] = "insufficient_evidence"
+                    raw["normalized_value"] = None
+                    _add_review(
+                        raw,
+                        ["evidence_insufficient"],
+                        "관련 원문은 있으나 제시된 날짜 값을 직접 확인할 수 없어 확정하지 않음.",
+                    )
+                elif field_name == "required_actions":
+                    _set_date_target(raw, field_name, None)
+                    _add_review(
+                        raw,
+                        ["normalization_uncertain"],
+                        "실행사항의 원문에서 제시된 기한 값을 직접 확인할 수 없어 기한을 확정하지 않음.",
+                    )
+                else:
+                    raise OutputValidationError(
+                        "Gemini 날짜 값이 관련 원문 근거에 존재하지 않습니다.",
+                        reason="DATE_VALUE_NOT_IN_SOURCE",
+                    )
+    return prepared
+
+
+def _input_index(item: dict[str, Any], paragraphs: list[dict]) -> int | None:
+    location = item.get("source_location")
+    quote = item.get("evidence_quote")
+    matches = [
+        index
+        for index, paragraph in enumerate(paragraphs)
+        if isinstance(paragraph, dict)
+        and paragraph.get("source_location") == location
+        and isinstance(quote, str)
+        and contains_text(paragraph.get("text", ""), quote)
+    ]
+    if matches:
+        return matches[0]
+    index = location.get("paragraph_index") if isinstance(location, dict) else None
+    return index if type(index) is int and 0 <= index < len(paragraphs) else None
+
+
+def _candidate_id(candidate: dict[str, Any]) -> str | None:
+    value = candidate.get("candidate_id")
+    return value if isinstance(value, str) and value else None
+
+
+def _candidate_iso(candidate: dict[str, Any]) -> str | None:
+    normalized = candidate.get("normalized_value")
+    if not isinstance(normalized, dict):
+        return None
+    start = normalized.get("start_iso")
+    if isinstance(start, str):
+        return start
+    end = normalized.get("end_iso")
+    if normalized.get("date_type") == "open_ended" and isinstance(end, str):
+        return end
+    return None
+
+
+def _conflict_candidates(
+    item: dict[str, Any],
+    value: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    paragraphs: list[dict],
+) -> list[dict[str, Any]]:
+    index = _input_index(item, paragraphs)
+    values = set(value.get("conflict_values", []))
+    if index is None or not values:
+        return []
+    local = _candidates_at(candidates, paragraphs, index, item.get("evidence_quote", ""))
+    anchor_keys = {
+        obligation_key(paragraphs, index, candidate.get("source_text"))
+        for candidate in local
+        if any(iso_equal(_candidate_iso(candidate), value) for value in values)
+    }
+    anchor_keys.discard(None)
+    if not anchor_keys:
+        fallback = obligation_key(paragraphs, index)
+        if fallback is not None:
+            anchor_keys.add(fallback)
+    matched = []
+    for candidate in candidates:
+        source_text = candidate.get("source_text")
+        if (
+            not any(iso_equal(_candidate_iso(candidate), value) for value in values)
+            or not isinstance(source_text, str)
+        ):
+            continue
+        if any(
+            obligation_key(paragraphs, candidate_index, source_text) in anchor_keys
+            for candidate_index in _candidate_indices(candidate, paragraphs)
+        ):
+            matched.append(candidate)
+    return matched
+
+
+def _trace_records(
+    original: dict[str, Any],
+    result: dict[str, Any],
+    document_input: dict[str, Any],
+) -> list[dict[str, Any]]:
+    paragraphs = document_input["paragraphs"]
+    candidates = document_input.get("date_candidates", [])
+    original_fields = original.get("fields", {}) if isinstance(original, dict) else {}
+    records = []
+    for field_name in FIELDS:
+        raw_items = original_fields.get(field_name, [])
+        if not isinstance(raw_items, list):
+            raw_items = []
+        for item_number, item in enumerate(result["fields"][field_name]):
+            raw = raw_items[item_number] if item_number < len(raw_items) and isinstance(raw_items[item_number], dict) else None
+            value = item.get("normalized_value")
+            date_value = (
+                value.get("due_date")
+                if field_name == "required_actions" and isinstance(value, dict)
+                else value if field_name in DATE_FIELDS else None
+            )
+            index = _input_index(item, paragraphs)
+            located = (
+                _target_candidates(
+                    candidates,
+                    paragraphs,
+                    index,
+                    item.get("evidence_quote", ""),
+                    field_name,
+                )
+                if index is not None and isinstance(item.get("evidence_quote"), str)
+                else []
+            )
+            if isinstance(date_value, dict) and date_value.get("date_type") == "conflict":
+                located = _conflict_candidates(item, date_value, candidates, paragraphs)
+            elif field_name not in DATE_FIELDS and not (
+                field_name == "required_actions" and isinstance(date_value, dict)
+            ):
+                located = []
+            compatible = [
+                candidate
+                for candidate in located
+                if _date_values_compatible(
+                    date_value,
+                    candidate.get("normalized_value"),
+                    allow_deadline_boundary=field_name
+                    in {"final_deadlines", "required_actions"},
+                )
+            ]
+            raw_date_value = _date_target(raw, field_name) if raw is not None else None
+            if item.get("item_status") == "not_found":
+                decision = MergeDecisionCode.NO_EXTRACTED_VALUE
+            elif item.get("item_status") == "insufficient_evidence" or (
+                isinstance(date_value, dict) and date_value.get("date_type") == "ambiguous"
+            ) or (
+                field_name == "required_actions"
+                and isinstance(raw_date_value, dict)
+                and date_value is None
+            ):
+                decision = MergeDecisionCode.NORMALIZATION_UNRESOLVED
+            elif isinstance(date_value, dict) and date_value.get("date_type") == "conflict":
+                decision = MergeDecisionCode.SOURCE_CONFLICT
+            elif compatible:
+                decision = MergeDecisionCode.RULE_GEMINI_AGREEMENT
+                located = compatible
+            elif field_name in DATE_FIELDS or (
+                field_name == "required_actions" and isinstance(date_value, dict)
+            ):
+                decision = MergeDecisionCode.GEMINI_ONLY_DIRECT_EVIDENCE
+            else:
+                decision = MergeDecisionCode.GEMINI_CONTEXT_SELECTION
+            decision_notes = {
+                MergeDecisionCode.RULE_GEMINI_AGREEMENT: "규칙 후보와 Gemini 정규화가 일치함.",
+                MergeDecisionCode.GEMINI_CONTEXT_SELECTION: "날짜 규칙 대상이 아닌 Gemini 문맥 분류를 유지함.",
+                MergeDecisionCode.GEMINI_ONLY_DIRECT_EVIDENCE: "규칙 후보는 없지만 직접 원문 근거가 확인됨.",
+                MergeDecisionCode.NO_EXTRACTED_VALUE: "완전한 문서에서 추출값과 대응 규칙 후보가 확인되지 않음.",
+                MergeDecisionCode.NORMALIZATION_UNRESOLVED: "날짜 정규화를 확정할 수 없어 어느 값도 우선 선택하지 않음.",
+                MergeDecisionCode.SOURCE_CONFLICT: "같은 의무의 서로 다른 원문 근거가 상충함.",
+            }
+            rule_values = [
+                {
+                    "candidate_id": _candidate_id(candidate),
+                    "normalized_value": deepcopy(candidate.get("normalized_value")),
+                }
+                for candidate in located
+            ]
+            records.append(
+                {
+                    "record_id": f"MR-{len(records) + 1:03d}",
+                    "field_name": field_name,
+                    "item_id": item["item_id"],
+                    "rule_candidate_ids": [
+                        candidate_id
+                        for candidate_id in (_candidate_id(candidate) for candidate in located)
+                        if candidate_id is not None
+                    ],
+                    "decision_code": decision.value,
+                    "decision_note": decision_notes[decision],
+                    "evidence_location": deepcopy(item.get("source_location")),
+                    "gemini_item_status": raw.get("item_status") if raw else None,
+                    "gemini_value": deepcopy(raw.get("normalized_value")) if raw else None,
+                    "rule_values": rule_values,
+                    "final_item_status": item.get("item_status"),
+                    "final_value": deepcopy(item.get("normalized_value")),
+                }
+            )
+    return records
+
+
+def merge_extraction(
+    intermediate: dict[str, Any],
+    document_input: dict[str, Any],
+) -> HybridMergeResult:
+    """Gemini 중간값과 규칙 후보를 결합하고 응답 밖 추적을 반환한다."""
+    prepared = _prepare_review_first(intermediate, document_input)
+    result = normalize_extraction(
+        prepared,
+        document_input,
+        date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
+    )
+    # 순환 import를 피하면서 기존 Gemini 성공 경로와 동일한 스키마·lint를 재사용한다.
+    from ai.gemini_extractor import validate_extraction_result
+
+    validate_extraction_result(result)
+    validate_grounding(
+        result,
+        document_input,
+        date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
+    )
+    validate_cross_field_consistency(result)
+    return HybridMergeResult(
+        result=result,
+        merge_trace={
+            "trace_version": "0.1.0",
+            "date_candidate_policy": DateCandidatePolicy.REVIEW_FIRST.value,
+            "records": _trace_records(intermediate, result, document_input),
+        },
+    )

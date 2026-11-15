@@ -24,6 +24,8 @@ from ai.schedule_context import (
     referenced_paragraphs,
 )
 from ai.text_utils import locate_text
+from ai.date_value_utils import canonical_iso, iso_equal
+from extraction.merge_policy import DateCandidatePolicy
 
 
 logger = logging.getLogger(__name__)
@@ -318,6 +320,32 @@ def _normalize_date(value: Any, label: str) -> dict:
 # 4. 날짜 후보와 일치시키기
 # =========================================================
 
+def _candidate_input_indices(
+    candidate: dict,
+    location: dict,
+    paragraphs: list,
+) -> tuple[int, ...]:
+    indices = candidate.get("input_indices")
+    if isinstance(indices, list) and indices and all(type(index) is int for index in indices):
+        selected = tuple(dict.fromkeys(indices))
+        verify_original_location = True
+    else:
+        index = candidate.get("input_index")
+        verify_original_location = type(index) is int
+        if not verify_original_location:
+            index = location.get("paragraph_index")
+        selected = (index,) if type(index) is int else ()
+    if not verify_original_location:
+        return selected
+    return tuple(
+        index
+        for index in selected
+        if 0 <= index < len(paragraphs)
+        and isinstance(paragraphs[index], dict)
+        and paragraphs[index].get("source_location") == location
+    )
+
+
 def _align_date_with_candidates(
     value: dict,
     evidence_quote: str,
@@ -325,6 +353,8 @@ def _align_date_with_candidates(
     document_input: dict,
     label: str,
     referenced: tuple | list = (),
+    policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
+    allow_deadline_boundary: bool = False,
 ) -> dict:
     """날짜와 원문 위치가 일치하는 후보의 시간대를 사용한다.
 
@@ -344,6 +374,7 @@ def _align_date_with_candidates(
             reason="INVALID_DATE_CANDIDATES",
         )
 
+    located_candidate = False
     for candidate in candidates:
         if not isinstance(candidate, dict):
             continue
@@ -353,13 +384,14 @@ def _align_date_with_candidates(
         if not isinstance(location, dict):
             continue
 
-        candidate_index = location.get("paragraph_index")
+        paragraphs = document_input.get("paragraphs", [])
+        candidate_indices = _candidate_input_indices(candidate, location, paragraphs)
         source_text = candidate.get("source_text", "")
 
         if not isinstance(source_text, str) or not source_text:
             continue
 
-        if candidate_index == paragraph_index:
+        if paragraph_index in candidate_indices:
             # 같은 문단: 후보 원문과 인용문이 겹쳐야 한다.
             if (
                 source_text not in evidence_quote
@@ -367,50 +399,53 @@ def _align_date_with_candidates(
             ):
                 continue
 
-        elif candidate_index in referenced:
+        elif any(candidate_index in referenced for candidate_index in candidate_indices):
             # 명시적으로 참조한 문단: 후보 원문이 그 문단에 실제로 있어야 한다.
-            paragraphs = document_input.get("paragraphs", [])
             referenced_text = (
                 paragraphs[candidate_index].get("text", "")
-                if isinstance(candidate_index, int)
+                for candidate_index in candidate_indices
+                if candidate_index in referenced
                 and 0 <= candidate_index < len(paragraphs)
                 and isinstance(paragraphs[candidate_index], dict)
-                else ""
             )
 
-            if source_text not in referenced_text:
+            if not any(source_text in text for text in referenced_text):
                 continue
 
         else:
             continue
+
+        located_candidate = True
 
         expected = candidate.get("normalized_value", {})
 
         if not isinstance(expected, dict):
             continue
 
-        keys = (
-            "start_iso",
-            "end_iso",
-            "precision",
-        )
-
-        if not all(
-            value.get(key) == expected.get(key)
-            for key in keys
-        ):
-            continue
-
-        # 날짜 유형은 같아야 한다. 단, 날짜만 있는 후보(exact_date)를
-        # 마감 문맥에서 time_unspecified로 표현하는 것은 허용한다.
-        # (validator의 _date_value_matches와 같은 규칙)
-        if not (
+        regular_match = (
+            iso_equal(value.get("start_iso"), expected.get("start_iso"))
+            and iso_equal(value.get("end_iso"), expected.get("end_iso"))
+            and value.get("precision") == expected.get("precision")
+            and (
             value.get("date_type") == expected.get("date_type")
             or (
                 expected.get("date_type") == "exact_date"
                 and value.get("date_type") == "time_unspecified"
             )
-        ):
+            )
+        )
+        deadline_boundary_match = (
+            policy == DateCandidatePolicy.REVIEW_FIRST
+            and allow_deadline_boundary
+            and expected.get("date_type") == "open_ended"
+            and expected.get("start_iso") is None
+            and isinstance(expected.get("end_iso"), str)
+            and value.get("date_type") in {"exact_date", "exact_datetime", "time_unspecified"}
+            and iso_equal(value.get("start_iso"), expected.get("end_iso"))
+            and iso_equal(value.get("end_iso"), expected.get("end_iso"))
+            and value.get("precision") == expected.get("precision")
+        )
+        if not (regular_match or deadline_boundary_match):
             continue
 
         # 상대적 마감일의 누락된 세부 정보를 날짜 후보로 보완
@@ -464,6 +499,11 @@ def _align_date_with_candidates(
 
     # conflict는 여러 날짜를 포함하므로 별도의 충돌 검증 로직에서 처리한다.
     if value.get("date_type") == "conflict":
+        return value
+
+    if policy == DateCandidatePolicy.REVIEW_FIRST and (
+        not located_candidate or value.get("date_type") == "ambiguous"
+    ):
         return value
 
     # 일반 날짜는 검증된 후보가 없으면 확정할 수 없다.
@@ -724,12 +764,35 @@ DATE_IDENTITY_KEYS = (
 )
 
 
+def _conflict_signature(value: Any) -> tuple[str, ...] | None:
+    """충돌값을 ISO 의미 집합으로 비교하기 위한 안정적인 서명."""
+    if not isinstance(value, dict) or value.get("date_type") != "conflict":
+        return None
+    values = value.get("conflict_values")
+    if not isinstance(values, list) or any(not isinstance(item, str) for item in values):
+        return None
+    signature = tuple(sorted({canonical_iso(item) for item in values}))
+    return signature if len(signature) >= 2 else None
+
+
 def _same_date(first: Any, second: Any) -> bool:
     """두 날짜 정규화 값이 같은 날짜를 가리키는지 확인한다."""
     if not isinstance(first, dict) or not isinstance(second, dict):
         return False
 
-    return all(first.get(key) == second.get(key) for key in DATE_IDENTITY_KEYS)
+    if first.get("date_type") == "conflict" or second.get("date_type") == "conflict":
+        if first.get("date_type") != second.get("date_type"):
+            return False
+        first_signature = _conflict_signature(first)
+        if first_signature is None or first_signature != _conflict_signature(second):
+            return False
+
+    return all(
+        iso_equal(first.get(key), second.get(key))
+        if key in {"start_iso", "end_iso"}
+        else first.get(key) == second.get(key)
+        for key in DATE_IDENTITY_KEYS
+    )
 
 
 # 서류명으로 보지 않는 일반 표현 (구체적인 서류명이 없으므로 보완하지 않는다)
@@ -845,8 +908,7 @@ def _complete_documents_from_actions(output: dict, paragraphs: list) -> None:
         })
         known_names.add(name)
         logger.info(
-            "실행사항 행동으로 서류 항목 보완 (name=%s, paragraph_index=%s)",
-            name,
+            "실행사항 행동으로 서류 항목 보완 (paragraph_index=%s)",
             paragraph_index,
         )
 
@@ -1164,8 +1226,7 @@ def _propagate_conflicts_to_actions(output: dict) -> None:
                 continue
             date = deadline.get("normalized_value")
             if isinstance(date, dict) and date.get("date_type") == "conflict":
-                values = date.get("conflict_values")
-                if (isinstance(values, list) and len(set(values)) >= 2
+                if (_conflict_signature(date) is not None
                         and deadline.get("source_location", {}).get("paragraph_index")
                         == action.get("source_location", {}).get("paragraph_index")):
                     direct_conflicts.append(deadline)
@@ -1174,8 +1235,10 @@ def _propagate_conflicts_to_actions(output: dict) -> None:
             continue
 
         # 여러 별도 충돌이 한 행동에 연결된 경우 임의로 하나를 고르지 않는다.
-        signatures = {tuple(sorted(set(d["normalized_value"]["conflict_values"])))
-                      for d in direct_conflicts}
+        signatures = {
+            _conflict_signature(deadline["normalized_value"])
+            for deadline in direct_conflicts
+        }
         if len(signatures) != 1:
             continue
         signature = next(iter(signatures))
@@ -1184,7 +1247,7 @@ def _propagate_conflicts_to_actions(output: dict) -> None:
             if (deadline.get("item_status") == "present"
                     and isinstance(date, dict)
                     and date.get("date_type") == "conflict"
-                    and tuple(sorted(set(date.get("conflict_values", [])))) == signature
+                    and _conflict_signature(date) == signature
                     and deadline["item_id"] not in dependencies):
                 dependencies.append(deadline["item_id"])
 
@@ -1204,7 +1267,11 @@ def _propagate_conflicts_to_actions(output: dict) -> None:
 # 10. 중간 JSON → 최종 JSON
 # =========================================================
 
-def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict:
+def _resolve_conflicting_dates(
+    intermediate: dict,
+    document_input: dict,
+    date_candidate_policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
+) -> dict:
     """후보에 확인된 동일 신청 의무의 상충 마감만 conflict로 표시한다.
 
     중간 JSON이 이미 conflict_values를 갖는 경우도 검증한다.
@@ -1240,12 +1307,27 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
             loc = candidate.get("source_location")
             cv = candidate.get("normalized_value")
             src = candidate.get("source_text")
-            if not isinstance(loc, dict) or loc.get("paragraph_index") != index:
+            candidate_indices = (
+                _candidate_input_indices(candidate, loc, paragraphs)
+                if isinstance(loc, dict)
+                else ()
+            )
+            if not isinstance(loc, dict) or index not in candidate_indices:
                 continue
             if not isinstance(cv, dict) or not isinstance(src, str) or src not in paragraph:
                 continue
             iso = cv.get("start_iso")
-            if cv.get("date_type") not in ("exact_datetime", "exact_date") or not isinstance(iso, str):
+            if (
+                date_candidate_policy == DateCandidatePolicy.REVIEW_FIRST
+                and cv.get("date_type") == "open_ended"
+                and iso is None
+                and isinstance(cv.get("end_iso"), str)
+            ):
+                iso = cv["end_iso"]
+            allowed_types = ["exact_datetime", "exact_date"]
+            if date_candidate_policy == DateCandidatePolicy.REVIEW_FIRST:
+                allowed_types.append("open_ended")
+            if cv.get("date_type") not in tuple(allowed_types) or not isinstance(iso, str):
                 continue
             if iso not in [found for found, _ in paragraph_isos]:
                 paragraph_isos.append((iso, src))
@@ -1255,7 +1337,11 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
                 value for value in (raw.get("start_iso"), raw.get("end_iso")) if value
             ]
             if listed:
-                matches = [found for found in paragraph_isos if found[0] in listed]
+                matches = [
+                    found
+                    for found in paragraph_isos
+                    if any(iso_equal(found[0], listed_value) for listed_value in listed)
+                ]
                 return matches[0] if matches else None
             # 모델이 충돌로 판단했지만 날짜 목록을 비워 둔 경우,
             # 이 문단의 날짜 후보가 하나뿐일 때만 그 값을 사용한다.
@@ -1263,7 +1349,7 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
             return paragraph_isos[0] if len(paragraph_isos) == 1 else None
 
         start = raw.get("start_iso")
-        matches = [found for found in paragraph_isos if found[0] == start]
+        matches = [found for found in paragraph_isos if iso_equal(found[0], start)]
         return matches[0] if matches else None
 
     for field in ("periods", "final_deadlines"):
@@ -1291,7 +1377,10 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
                 groups.setdefault(key, []).append((item, iso))
 
         for group in groups.values():
-            dates = list(dict.fromkeys(iso for _, iso in group))
+            dates_by_meaning = {}
+            for _, iso in group:
+                dates_by_meaning.setdefault(canonical_iso(iso), iso)
+            dates = list(dates_by_meaning.values())
             if len(dates) < 2:
                 continue
             for item, _ in group:
@@ -1319,7 +1408,7 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
                 not isinstance(values, list)
                 or len(values) < 2
                 or any(not isinstance(v, str) for v in values)
-                or len(set(values)) != len(values)
+                or len({canonical_iso(value) for value in values}) != len(values)
             ):
                 raise OutputValidationError(
                     f"{field}: 충돌 날짜는 서로 다른 문자열 2개 이상이어야 합니다.",
@@ -1333,6 +1422,10 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
                 candidates,
                 item.get("paragraph_index"),
                 values,
+                allow_open_ended=(
+                    date_candidate_policy == DateCandidatePolicy.REVIEW_FIRST
+                    and field == "final_deadlines"
+                ),
             )
 
             if missing:
@@ -1362,12 +1455,17 @@ def _resolve_conflicting_dates(intermediate: dict, document_input: dict) -> dict
 def normalize_extraction(
     intermediate: dict,
     document_input: dict,
+    *,
+    date_candidate_policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
 ) -> dict:
     """중간 JSON을 최종 fields 형식으로 변환한다.
 
     원본 객체는 변경하지 않는다.
     결과는 별도의 스키마/grounding/lint 검증이 필요하다.
     """
+
+    if not isinstance(date_candidate_policy, DateCandidatePolicy):
+        raise ValueError("date_candidate_policy는 DateCandidatePolicy여야 합니다.")
 
     if not isinstance(document_input, dict):
         raise ExtractionInputError(
@@ -1403,10 +1501,18 @@ def normalize_extraction(
                 reason="INVALID_PARAGRAPH",
             )
 
-        # 모든 문단의 위치 정보가 실제 문단 번호와 일치하는지 확인한다.
+        # 어댑터 입력은 모델 배열 인덱스와 원문 문단 번호를 분리한다.
+        # 기존 입력은 source_location.paragraph_index 일치를 계속 검사한다.
         source_location = paragraph["source_location"]
-
-        if "paragraph_index" in source_location:
+        input_index = paragraph.get("input_index")
+        if "input_index" in paragraph:
+            if type(input_index) is not int or input_index != index:
+                raise ExtractionInputError(
+                    f"paragraphs[{index}].input_index가 실제 입력 순서와 "
+                    "일치하지 않습니다.",
+                    reason="INVALID_SOURCE_LOCATION",
+                )
+        elif "paragraph_index" in source_location:
             location_index = source_location["paragraph_index"]
 
             if type(location_index) is not int or location_index != index:
@@ -1433,7 +1539,11 @@ def normalize_extraction(
             reason="MISSING_FIELDS",
         )
 
-    intermediate = _resolve_conflicting_dates(intermediate, document_input)
+    intermediate = _resolve_conflicting_dates(
+        intermediate,
+        document_input,
+        date_candidate_policy,
+    )
     fields = intermediate["fields"]
 
     output = {"fields": {}}
@@ -1711,6 +1821,8 @@ def normalize_extraction(
                         index,
                         document_input,
                         label,
+                        policy=date_candidate_policy,
+                        allow_deadline_boundary=(field == "final_deadlines"),
                     )
 
                 # 실행사항에 포함된 마감일도 동일하게 처리
@@ -1726,6 +1838,8 @@ def normalize_extraction(
                                 document_input,
                                 label + ".due_date",
                                 referenced=referenced_paragraphs(paragraphs, index),
+                                policy=date_candidate_policy,
+                                allow_deadline_boundary=True,
                             )
                         )
 

@@ -29,7 +29,7 @@ class DateRuleTests(unittest.TestCase):
             format_checker=FormatChecker(),
         )
         self.assertEqual(fixture["result_schema_version"], "1.0.0")
-        self.assertEqual(len(fixture["cases"]), 60)  # 기존 45건과 추가 회귀 15건
+        self.assertEqual(len(fixture["cases"]), 63)  # 기존 60건과 괄호형 시간대 3건
         ids = [case["case_id"] for case in fixture["cases"]]
         self.assertEqual(len(ids), len(set(ids)))
         for case in fixture["cases"]:
@@ -91,6 +91,18 @@ class DateRuleTests(unittest.TestCase):
         self.assertEqual(len(unsupported), 1)
         self.assertEqual(unsupported[0].source_text, partial_anchor)
         self.assertIsNone(unsupported[0].normalized_value)
+
+    def test_parenthesized_foreign_zones_are_preserved_without_kst(self) -> None:
+        for zone in ("EST", "PST", "Europe/London"):
+            text = f"2026-05-31 18:30 ({zone})"
+            candidate = extract_date_candidates(
+                text,
+                timezone_name="Asia/Seoul",
+            )[0]
+            self.assertEqual(candidate.source_text, text)
+            self.assertEqual((candidate.start, candidate.end), (0, len(text)))
+            self.assertIsNone(candidate.normalized_value)
+            self.assertEqual(candidate.review_reasons, ["normalization_uncertain"])
 
     def test_repeated_date_offsets_remain_distinct(self) -> None:
         text = "접수 2026-05-01, 발표 2026-05-01"
