@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
@@ -237,6 +239,9 @@ def main() -> None:
         "start_iso"
     ] = "2026-02-30"
     assert_rejected(validator, invalid, "잘못된 ISO 날짜")
+
+    comparison_validator = EVALUATION_DIR / "validators" / "validate_pipeline_comparisons.py"
+    subprocess.run([sys.executable, str(comparison_validator)], check=True)
 
     invalid = copy.deepcopy(base)
     invalid["fields"]["final_deadlines"][0]["normalized_value"][

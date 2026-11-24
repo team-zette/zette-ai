@@ -34,9 +34,14 @@ RELATIVE = re.compile(
     r"(?P<boundary>이내|전|후)"
 )
 SPECIAL = re.compile(r"예산[ \t]*소진[ \t]*시까지|선착순|상시")
+ZONE_NAME = (
+    r"(?:UTC|GMT|KST|EST|EDT|PST|PDT|CST|CDT|MST|MDT"
+    r"|[A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)*)"
+)
 UNSUPPORTED_TAIL = re.compile(
     r"(?:T[0-9][0-9:Zz+\-]*|:[0-9]+(?:[+-][0-9:]+)?"
     r"|[ \t]*(?:오전|오후)?[ \t]*[0-9]+[:시][0-9]+(?:분)?"
+    rf"|[ \t]*\({ZONE_NAME}\)"
     r"|[ \t]*(?:UTC|GMT|KST|EST|EDT|PST|PDT|CST|CDT|MST|MDT|Z)"
     r"(?:[+-][0-9]{2}:?[0-9]{2})?\b"
     r"|[ \t]*[A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)*\b"
@@ -44,7 +49,8 @@ UNSUPPORTED_TAIL = re.compile(
     re.IGNORECASE,
 )
 UNSUPPORTED_ZONE = re.compile(
-    r"[ \t]+(?:UTC|GMT|KST|EST|EDT|PST|PDT|CST|CDT|MST|MDT)"
+    rf"[ \t]*\({ZONE_NAME}\)"
+    r"|[ \t]+(?:UTC|GMT|KST|EST|EDT|PST|PDT|CST|CDT|MST|MDT)"
     r"(?:[+-][0-9]{2}:?[0-9]{2})?\b"
     r"|[ \t]+[A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)*\b",
     re.IGNORECASE,

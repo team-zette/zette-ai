@@ -23,7 +23,7 @@
     "failed_stage": "ocr"
   },
   "execution_metadata": {
-    "analysis_version": "0.1.0-dev.1",
+    "analysis_version": "0.2.0-dev.1",
     "gemini_model_id": null,
     "preprocessing_version": "0.1.0-dev.1",
     "inference_call_count": 0,

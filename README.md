@@ -95,7 +95,7 @@ Gemini 문맥 판단용 핵심 지침과 입력·출력 책임 경계는
 검증 항목도 포함합니다. 실제 Gemini 호출·추출 성능 검증은 후속 작업입니다.
 여섯 핵심 필드의 규칙 처리·Gemini 문맥 판단·공동 확인 책임과 근거·검토 신호는
 같은 문서의 [필드별 처리 분기표](docs/extraction_prompt.md#필드별-규칙gemini-처리-분기표)에 정리되어 있습니다.
-문단 문자열에서 날짜·기간 후보를 추출하는 [규칙 PoC와 합성 60사례 시험 결과](docs/extraction_prompt.md#날짜기간-규칙-추출-poc)도 확인할 수 있습니다.
+문단 문자열에서 날짜·기간 후보를 추출하는 [규칙 PoC와 합성 63사례 시험 결과](docs/extraction_prompt.md#날짜기간-규칙-추출-poc)도 확인할 수 있습니다.
 후보 누락·원문 충돌·출력 검증 실패의 구분과 후속 미결 질문은
 [충돌·누락 처리 및 결과 결합 전달 사항](docs/extraction_prompt.md#충돌누락-처리-기준과-결과-결합-전달-사항)에 정리했습니다.
 실행 방법은 다음과 같습니다.
@@ -103,6 +103,21 @@ Gemini 문맥 판단용 핵심 지침과 입력·출력 책임 경계는
 ```bash
 .venv/bin/python -m unittest discover -s tests -p 'test_date_rules.py' -v
 ```
+
+### 규칙·Gemini 결합과 합성 재생
+
+결정론적 결합 정책, 내부 추적, 전처리 경계와 버전은
+[`docs/extraction_combination.md`](docs/extraction_combination.md)에 정리되어 있습니다.
+외부 호출 없는 A/B/C 합성 기능 재생은 다음 명령을 사용합니다.
+
+```bash
+.venv/bin/python -m ai.evaluate_extraction replay all --preprocessing both --output /tmp/zette-replay-both.json
+```
+
+이 명령은 `FIXTURE_REPLAY`이며 실제 Gemini 호출이나 성능 측정이 아닙니다. 실제
+결합 호출은 별도 `LiveGeminiProvider` 경로로 분리되어 운영 토큰 계측·예산,
+모델 ID와 전체 deadline을 요구합니다. 실제 호출·백엔드 통합·운영 성능은 아직
+검증하지 않았습니다.
 
 ### 7. 주요 파일
 ## 문서 구조·텍스트 정제·분할

@@ -30,6 +30,10 @@ from ai.extraction_validator import (
     validate_cross_field_consistency,
     validate_grounding,
 )
+from extraction.input_adapter import (
+    ExtractionInputAdapterResult,
+    restore_extraction_sources,
+)
 
 
 # =========================================================
@@ -807,8 +811,30 @@ def _map_client_error(exc):
 # 12. Gemini 응답 처리
 # =========================================================
 
-def _process_response(response, document_input, example_id):
+def _requires_source_adapter(document_input):
+    """어댑터 인덱스가 있는 입력은 원문 복원 컨텍스트를 필수로 요구한다."""
+    paragraphs = document_input.get("paragraphs") if isinstance(document_input, dict) else None
+    return isinstance(paragraphs, list) and any(
+        isinstance(paragraph, dict) and "input_index" in paragraph
+        for paragraph in paragraphs
+    )
+
+
+def _process_response(
+    response,
+    document_input,
+    example_id,
+    source_adapter=None,
+    *,
+    hybrid=False,
+):
     """응답 파싱 → 인용 복구 → 정규화 → 검증."""
+
+    if _requires_source_adapter(document_input) and source_adapter is None:
+        raise OutputValidationError(
+            "어댑터 입력의 원문 복원 컨텍스트가 필요합니다.",
+            reason="SOURCE_RESTORATION_REQUIRED",
+        )
 
     # 1. 빈 응답 검사
     if not response.text:
@@ -852,14 +878,35 @@ def _process_response(response, document_input, example_id):
             document_input,
         )
 
-        result = normalize_extraction(
-            intermediate,
-            document_input,
-        )
+        merged = None
+        if hybrid:
+            from ai.extraction_merger import merge_extraction
+
+            merged = merge_extraction(intermediate, document_input)
+            result = merged.result
+        else:
+            result = normalize_extraction(
+                intermediate,
+                document_input,
+            )
 
         validate_extraction_result(result)
-        validate_grounding(result, document_input)
+        if not hybrid:
+            validate_grounding(result, document_input)
         validate_cross_field_consistency(result)
+
+        if source_adapter is not None:
+            if (
+                not isinstance(source_adapter, ExtractionInputAdapterResult)
+                or source_adapter.document_input != document_input
+            ):
+                raise OutputValidationError(
+                    "응답 원문 복원 컨텍스트가 추출 입력과 일치하지 않습니다.",
+                    reason="SOURCE_RESTORATION_FAILED",
+                )
+            result = restore_extraction_sources(result, source_adapter)
+            validate_extraction_result(result)
+            validate_cross_field_consistency(result)
 
     except OutputValidationError:
         save_debug_response(
@@ -880,12 +927,15 @@ def _process_response(response, document_input, example_id):
     if omissions:
         print(
             "WARNING: 같은 문단에 실행사항이 없는 "
-            f"서류 항목 {len(omissions)}건: "
-            f"{', '.join(omissions)} (확인 필요)"
+            f"서류 항목 {len(omissions)}건 (확인 필요)"
         )
 
     print("PASS: Gemini 응답 검증 완료!")
 
+    if hybrid:
+        from ai.extraction_merger import HybridMergeResult
+
+        return HybridMergeResult(result=result, merge_trace=merged.merge_trace)
     return result
 
 
@@ -898,6 +948,10 @@ def extract_information_with_metadata(
     system_instruction,
     example_id="unknown",
     deadline_at=None,
+    source_adapter=None,
+    *,
+    hybrid=False,
+    model_id=None,
 ):
     """
     정보를 추출하고 (결과, 실행 메타데이터)를 반환한다.
@@ -906,6 +960,30 @@ def extract_information_with_metadata(
         작업 전체의 마감시각.
         ISO 8601 문자열 또는 시간대 포함 datetime.
     """
+
+    if isinstance(document_input, ExtractionInputAdapterResult):
+        if source_adapter is not None and source_adapter is not document_input:
+            raise ExtractionInputError(
+                "서로 다른 추출 입력 어댑터 결과를 함께 전달할 수 없습니다.",
+                reason="INVALID_DOCUMENT_INPUT",
+            )
+        source_adapter = document_input
+        document_input = source_adapter.document_input
+    if source_adapter is not None and (
+        not isinstance(source_adapter, ExtractionInputAdapterResult)
+        or source_adapter.status != "ready"
+        or source_adapter.document_input.get("document_complete") is not True
+        or source_adapter.document_input != document_input
+    ):
+        raise ExtractionInputError(
+            "완전하고 일치하는 추출 입력 어댑터 결과가 필요합니다.",
+            reason="INCOMPLETE_DOCUMENT",
+        )
+    if _requires_source_adapter(document_input) and source_adapter is None:
+        raise ExtractionInputError(
+            "어댑터 입력은 원문 복원 컨텍스트와 함께 전달해야 합니다.",
+            reason="SOURCE_RESTORATION_REQUIRED",
+        )
 
     api_key = os.getenv("GEMINI_API_KEY")
 
@@ -937,8 +1015,9 @@ def extract_information_with_metadata(
                 f"({attempt + 1}/{MAX_ATTEMPTS})"
             )
 
+            selected_model = model_id or MODEL
             response = client.models.generate_content(
-                model=MODEL,
+                model=selected_model,
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=full_instruction,
@@ -1018,10 +1097,12 @@ def extract_information_with_metadata(
             response,
             document_input,
             example_id,
+            source_adapter=source_adapter,
+            hybrid=hybrid,
         )
 
         metadata = {
-            "model": MODEL,
+            "model": selected_model,
             "attempts": attempt + 1,
             "usage": usage,
         }
@@ -1043,6 +1124,7 @@ def extract_information(
     system_instruction,
     example_id="unknown",
     deadline_at=None,
+    source_adapter=None,
 ):
     """기존 호환용: 결과만 반환한다."""
 
@@ -1051,6 +1133,7 @@ def extract_information(
         system_instruction,
         example_id=example_id,
         deadline_at=deadline_at,
+        source_adapter=source_adapter,
     )
 
     return result

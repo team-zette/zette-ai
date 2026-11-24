@@ -1,5 +1,6 @@
 import json
 import sys
+import argparse
 from collections import Counter
 from pathlib import Path
 
@@ -547,7 +548,77 @@ def evaluate(example_id):
     return results
 
 
+def replay_function_paths(example_ids, preprocessing):
+    """외부 호출 없이 A/B/C와 선택한 전처리 경계를 기능 재생한다."""
+    from evaluation.pipeline_runner import (
+        run_fixture_comparison,
+        run_preprocessing_comparison,
+    )
+    from extraction import PreprocessingMode
+
+    modes = {
+        "on": [PreprocessingMode.ON],
+        "off": [PreprocessingMode.OFF],
+        "both": [PreprocessingMode.OFF, PreprocessingMode.ON],
+    }[preprocessing]
+    comparisons = [
+        run_fixture_comparison(example_id, preprocessing_mode=mode)
+        for example_id in example_ids
+        for mode in modes
+    ]
+    return {
+        "description": (
+            "합성 fixture의 기능 경로 재생 결과이며 실제 Gemini 호출, 정확도, "
+            "토큰, 지연 또는 비용 측정 결과가 아니다."
+        ),
+        "synthetic": True,
+        "execution_origin": "FIXTURE_REPLAY",
+        "measurement_status": "not_measured",
+        "performance_evaluation": False,
+        "comparisons": comparisons,
+        "preprocessing_boundary_comparisons": (
+            [run_preprocessing_comparison(example_id) for example_id in example_ids]
+            if preprocessing == "both"
+            else []
+        ),
+    }
+
+
+def _run_replay_cli(arguments):
+    parser = argparse.ArgumentParser(
+        prog="python -m ai.evaluate_extraction replay",
+        description="합성 A/B/C 기능 경로를 외부 호출 없이 재생합니다.",
+    )
+    parser.add_argument(
+        "example_id",
+        choices=["all", "multiple_schedules", "conflicting_deadlines", "missing_information"],
+    )
+    parser.add_argument(
+        "--preprocessing",
+        choices=["on", "off", "both"],
+        default="both",
+    )
+    parser.add_argument("--output", type=Path)
+    options = parser.parse_args(arguments)
+    example_ids = (
+        ["multiple_schedules", "conflicting_deadlines", "missing_information"]
+        if options.example_id == "all"
+        else [options.example_id]
+    )
+    result = replay_function_paths(example_ids, options.preprocessing)
+    serialized = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    if options.output is not None:
+        options.output.write_text(serialized, encoding="utf-8")
+        print(f"합성 기능 재생 결과 저장: {options.output}")
+    else:
+        print(serialized, end="")
+    return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "replay":
+        raise SystemExit(_run_replay_cli(sys.argv[2:]))
+
     example_id = (
         sys.argv[1]
         if len(sys.argv) > 1

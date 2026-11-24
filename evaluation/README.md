@@ -49,7 +49,7 @@ Zette AI의 문서 정보 추출 결과를 검증하기 위한 평가 데이터�
 메타데이터의 동기·비동기 성공 봉투 6건에 넣어 계약 연결을 검사합니다.
 실제 파일이나 모델 호출을 실행하거나 측정한 결과가 아닙니다.
 
-`examples/date_rule_examples.json`은 날짜 규칙 PoC용 공개 합성 표현 60건(기존 45건·추가 회귀 15건)과
+`examples/date_rule_examples.json`은 날짜 규칙 PoC용 공개 합성 표현 63건(기존 60건·괄호형 외국 시간대 3건)과
 수작업 예상 후보다. 기존 프롬프트의 수작업 날짜 후보와 구분하며 실제
 평가 문서·Gemini 응답은 포함하지 않는다. 원문·실행 결과·미지원 범위는
 [규칙 PoC 문서](../docs/extraction_prompt.md#날짜기간-규칙-추출-poc)에 기록한다.
@@ -59,6 +59,34 @@ Zette AI의 문서 정보 추출 결과를 검증하기 위한 평가 데이터�
 ```bash
 .venv/bin/python -m unittest discover -s tests -p 'test_date_rules.py' -v
 ```
+
+## A/B/C 합성 기능 재생
+
+`RULE_ONLY`, `GEMINI_ONLY`, `HYBRID` 세 경로를 같은 공개 합성 문서 3건에서
+재생할 수 있다. A는 실제 규칙 후보, B는 합성 Gemini 응답의 검증 결과, C는 실제
+결합 함수의 결과다. A와 B는 운영 성공 응답이 아니며 C만 별도 어댑터에서 기존 성공
+계약을 검증한다.
+
+```bash
+.venv/bin/python -m ai.evaluate_extraction replay all --preprocessing on --output /tmp/zette-replay-on.json
+.venv/bin/python -m ai.evaluate_extraction replay all --preprocessing off --output /tmp/zette-replay-off.json
+.venv/bin/python -m ai.evaluate_extraction replay all --preprocessing both --output /tmp/zette-replay-both.json
+```
+
+`both`는 C 경로의 전처리 ON/OFF 입력 경계를 추가로 비교한다. 비교 범위는 설정과
+버전, 선택 텍스트, 문서 완전성, 원문 위치, 날짜 후보 값·근거·청크 중복 정보다.
+결합 결과의 우열, 정확도, 토큰, 지연, 비용은 비교하지 않는다.
+
+모든 출력은 공개 합성 데이터의 `FIXTURE_REPLAY`이며 `synthetic=true`,
+`measurement_status=not_measured`, `performance_evaluation=false`로 표시된다. API 키와
+네트워크를 사용하지 않는다. 영속 대표 fixture는
+[`pipeline_comparison_examples.json`](examples/pipeline_comparison_examples.json),
+공통 스키마는 [`pipeline_comparison.schema.json`](schemas/pipeline_comparison.schema.json),
+정책과 실호출 경계는 [결합 문서](../docs/extraction_combination.md)를 참고한다.
+
+`LIVE_GEMINI`는 별도 provider의 실제 네트워크 경로다. 운영 토큰 계측기·예산,
+모델 ID와 전체 deadline이 모두 필요하며 위 replay 명령으로 실행되지 않는다. 실제
+Gemini 호출, 백엔드 봉투 연동과 성능 평가는 현재 검증 범위가 아니다.
 
 실제 정답 내용을 하드코딩한 `scripts/build_labels.py`와 실제 Y01 정답 예시는
 로컬에 보존하되 Git 공개 대상에서 제외합니다. 파일별 판단과 조치는

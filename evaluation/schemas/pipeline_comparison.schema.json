@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/schemas/pipeline-comparison-1.0.0.json",
+  "title": "Zette AI 합성 파이프라인 비교 fixture",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "comparison_schema_version",
+    "fixture_id",
+    "title",
+    "synthetic",
+    "fixture_kind",
+    "execution_origin",
+    "measurement_status",
+    "input_variant",
+    "versions",
+    "document_complete",
+    "runs"
+  ],
+  "properties": {
+    "comparison_schema_version": {"const": "1.0.0"},
+    "fixture_id": {"enum": ["multiple_schedules", "conflicting_deadlines", "missing_information"]},
+    "title": {"type": "string", "minLength": 1},
+    "synthetic": {"const": true},
+    "fixture_kind": {"const": "pipeline_comparison_replay"},
+    "execution_origin": {"const": "FIXTURE_REPLAY"},
+    "measurement_status": {"const": "not_measured"},
+    "input_variant": {"enum": ["PREPROCESSING_ON", "PREPROCESSING_OFF"]},
+    "versions": {"$ref": "#/$defs/versions"},
+    "document_complete": {"type": "boolean"},
+    "runs": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/rule_run"},
+          {"$ref": "#/$defs/gemini_run"},
+          {"$ref": "#/$defs/hybrid_run"}
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "versions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "analysis_version",
+        "prompt_version",
+        "preprocessing_version",
+        "rule_version",
+        "result_schema_version"
+      ],
+      "properties": {
+        "analysis_version": {"type": "string", "minLength": 1},
+        "prompt_version": {"type": "string", "minLength": 1},
+        "preprocessing_version": {"type": "string", "minLength": 1},
+        "rule_version": {"type": "string", "minLength": 1},
+        "result_schema_version": {"const": "1.0.0"}
+      }
+    },
+    "base_run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "payload"],
+      "properties": {
+        "mode": {},
+        "payload": {}
+      }
+    },
+    "rule_run": {
+      "allOf": [
+        {"$ref": "#/$defs/base_run"},
+        {
+          "properties": {
+            "mode": {"const": "RULE_ONLY"},
+            "payload": {"$ref": "#/$defs/rule_payload"}
+          }
+        }
+      ]
+    },
+    "gemini_run": {
+      "allOf": [
+        {"$ref": "#/$defs/base_run"},
+        {
+          "properties": {
+            "mode": {"const": "GEMINI_ONLY"},
+            "payload": {"$ref": "#/$defs/gemini_payload"}
+          }
+        }
+      ]
+    },
+    "hybrid_run": {
+      "allOf": [
+        {"$ref": "#/$defs/base_run"},
+        {
+          "properties": {
+            "mode": {"const": "HYBRID"},
+            "payload": {"$ref": "#/$defs/hybrid_payload"}
+          }
+        }
+      ]
+    },
+    "rule_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payload_type", "candidate_origin", "date_candidates"],
+      "properties": {
+        "payload_type": {"const": "rule_candidates"},
+        "candidate_origin": {"const": "synthetic_replay"},
+        "date_candidates": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/date_candidate"}
+        }
+      }
+    },
+    "gemini_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payload_type", "response_origin", "response"],
+      "properties": {
+        "payload_type": {"const": "gemini_evaluation"},
+        "response_origin": {"const": "synthetic_replay"},
+        "response": {"$ref": "#/$defs/result_payload"}
+      }
+    },
+    "hybrid_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["payload_type", "response_origin", "result", "merge_records"],
+      "properties": {
+        "payload_type": {"const": "hybrid_result"},
+        "response_origin": {"const": "synthetic_replay"},
+        "result": {"$ref": "#/$defs/result_payload"},
+        "merge_records": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/merge_record"}
+        }
+      }
+    },
+    "result_payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fields"],
+      "properties": {
+        "fields": {
+          "$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/properties/fields"
+        }
+      }
+    },
+    "date_candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidate_id", "source_text", "source_location", "normalized_value"],
+      "properties": {
+        "candidate_id": {"type": "string", "pattern": "^C-[0-9]{3}$"},
+        "source_text": {"type": "string", "minLength": 1},
+        "source_location": {
+          "$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/source_location"
+        },
+        "normalized_value": {
+          "$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/date_normalized"
+        }
+      }
+    },
+    "merge_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "record_id",
+        "field_name",
+        "item_id",
+        "rule_candidate_ids",
+        "decision_code"
+      ],
+      "properties": {
+        "record_id": {"type": "string", "pattern": "^MR-[0-9]{3}$"},
+        "field_name": {
+          "enum": [
+            "eligibility_conditions",
+            "periods",
+            "final_deadlines",
+            "required_documents",
+            "application_methods",
+            "required_actions"
+          ]
+        },
+        "item_id": {"type": "string", "pattern": "^[A-Z]{2,4}-[0-9]{3}$"},
+        "rule_candidate_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^C-[0-9]{3}$"}
+        },
+        "decision_code": {
+          "enum": [
+            "RULE_GEMINI_AGREEMENT",
+            "GEMINI_CONTEXT_SELECTION",
+            "GEMINI_ONLY_DIRECT_EVIDENCE",
+            "NO_EXTRACTED_VALUE",
+            "NORMALIZATION_UNRESOLVED",
+            "SOURCE_CONFLICT"
+          ]
+        }
+      }
+    }
+  }
+}

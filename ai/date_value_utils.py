@@ -1,0 +1,30 @@
+"""날짜 정규화 값의 표현 차이를 의미 비교용으로만 정리한다."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+
+def canonical_iso(value: str) -> str:
+    """유효한 ISO 날짜·일시의 의미 비교 표현을 반환한다.
+
+    날짜는 날짜로, 시간대 없는 일시는 로컬 표기 그대로 유지한다. 시간대가 명시된
+    일시는 UTC로 환산해 서로 다른 오프셋의 동일 시각을 같은 값으로 비교한다.
+    """
+    try:
+        if "T" not in value and " " not in value:
+            return date.fromisoformat(value).isoformat()
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            return parsed.isoformat(timespec="auto")
+        utc_value = parsed.astimezone(timezone.utc)
+        return utc_value.isoformat(timespec="auto").replace("+00:00", "Z")
+    except (TypeError, ValueError):
+        return value
+
+
+def iso_equal(left: object, right: object) -> bool:
+    """둘 다 문자열이면 ISO 표현을 정규화해 비교하고 그 외에는 그대로 비교한다."""
+    if isinstance(left, str) and isinstance(right, str):
+        return canonical_iso(left) == canonical_iso(right)
+    return left == right
