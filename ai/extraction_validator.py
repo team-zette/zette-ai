@@ -14,7 +14,12 @@ from typing import Any
 
 from ai.document_obligation import contradicts_required
 from ai.extraction_errors import ExtractionInputError, OutputValidationError
-from ai.schedule_context import classify_conflict_dates, referenced_paragraphs
+from ai.schedule_context import (
+    classify_conflict_dates,
+    input_paragraph_index,
+    item_obligation_key,
+    referenced_paragraphs,
+)
 from ai.text_utils import contains_text
 from ai.date_value_utils import canonical_iso, iso_equal
 from extraction.merge_policy import DateCandidatePolicy
@@ -94,17 +99,53 @@ def _input_paragraph_index(
     paragraphs: list[dict],
 ) -> int | None:
     """원문 위치와 모델 입력 배열 인덱스를 어댑터 경계에서 분리한다."""
-    if any("input_index" in paragraph for paragraph in paragraphs):
-        matches = [
-            index
-            for index, paragraph in enumerate(paragraphs)
-            if paragraph.get("source_location") == location
-            and isinstance(quote, str)
-            and contains_text(paragraph.get("text", ""), quote)
-        ]
-        return matches[0] if matches else None
-    index = location.get("paragraph_index") if isinstance(location, dict) else None
-    return index if type(index) is int else None
+    return input_paragraph_index(paragraphs, location, quote)
+
+
+def _conflict_dependency_errors(
+    result: dict,
+    paragraphs: list[dict],
+) -> list[str]:
+    """동일한 충돌 날짜 집합만으로 다른 제출 의무가 연결되지 않았는지 확인한다."""
+    fields = _require_result(result)
+    deadlines = {
+        item.get("item_id"): item
+        for item in fields.get("final_deadlines", [])
+        if isinstance(item.get("item_id"), str)
+    }
+    errors = []
+
+    def signature(value):
+        if not isinstance(value, dict) or value.get("date_type") != "conflict":
+            return None
+        values = value.get("conflict_values")
+        if not isinstance(values, list) or any(not isinstance(v, str) for v in values):
+            return None
+        normalized = tuple(sorted({canonical_iso(v) for v in values}))
+        return normalized if len(normalized) >= 2 else None
+
+    for action in fields.get("required_actions", []):
+        if action.get("item_status") != "present":
+            continue
+        normalized = action.get("normalized_value")
+        if not isinstance(normalized, dict):
+            continue
+        action_signature = signature(normalized.get("due_date"))
+        if action_signature is None:
+            continue
+        action_key = item_obligation_key(paragraphs, action)
+        for dependency_id in normalized.get("dependency_item_ids") or []:
+            deadline = deadlines.get(dependency_id)
+            if deadline is None or signature(deadline.get("normalized_value")) != action_signature:
+                continue
+            deadline_key = item_obligation_key(paragraphs, deadline)
+            if action_key is None or deadline_key is None or deadline_key != action_key:
+                errors.append(
+                    f"{action.get('item_id')}: 충돌 마감 {dependency_id}가 "
+                    "동일한 제출 의무의 원문 근거로 확인되지 않습니다."
+                )
+
+    return errors
 
 
 def _source_evidence_errors(result: dict, document_input: dict) -> list[str]:
@@ -597,7 +638,8 @@ def validate_grounding(
         _source_evidence_errors(result, document_input)
         + _date_candidate_errors(result, document_input, date_candidate_policy)
         + _document_alternative_errors(result, document_input)
-        + _document_obligation_errors(result, document_input),
+        + _document_obligation_errors(result, document_input)
+        + _conflict_dependency_errors(result, _require_document(document_input)),
         "GROUNDING_FAILED",
     )
 

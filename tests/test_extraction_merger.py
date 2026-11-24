@@ -195,19 +195,26 @@ def test_conflict_propagation_uses_semantic_iso_set_equality():
                     "item_id": "DL-001",
                     "item_status": "present",
                     "normalized_value": first_conflict,
+                    "source_value": "신청서 제출 마감은 2027년 5월 10일입니다.",
+                    "evidence_quote": "신청서 제출 마감은 2027년 5월 10일입니다.",
                     "source_location": {"paragraph_index": 0},
                 },
                 {
                     "item_id": "DL-002",
                     "item_status": "present",
                     "normalized_value": equivalent_conflict,
+                    "source_value": "신청서 제출 마감은 2027년 5월 11일입니다.",
+                    "evidence_quote": "신청서 제출 마감은 2027년 5월 11일입니다.",
                     "source_location": {"paragraph_index": 1},
                 },
             ],
             "required_actions": [
                 {
                     "item_status": "present",
+                    "source_value": "신청서 제출 마감은 2027년 5월 10일입니다.",
+                    "evidence_quote": "신청서 제출 마감은 2027년 5월 10일입니다.",
                     "normalized_value": {
+                        "action": "신청서 제출",
                         "dependency_item_ids": ["DL-001"],
                         "due_date": None,
                     },
@@ -220,7 +227,18 @@ def test_conflict_propagation_uses_semantic_iso_set_equality():
         }
     }
 
-    _propagate_conflicts_to_actions(output)
+    paragraphs = [
+        {
+            "text": "신청서 제출 마감은 2027년 5월 10일입니다.",
+            "source_location": {"paragraph_index": 0},
+        },
+        {
+            "text": "신청서 제출 마감은 2027년 5월 11일입니다.",
+            "source_location": {"paragraph_index": 1},
+        },
+    ]
+
+    _propagate_conflicts_to_actions(output, paragraphs)
 
     action = output["fields"]["required_actions"][0]
     assert action["normalized_value"]["dependency_item_ids"] == ["DL-001", "DL-002"]

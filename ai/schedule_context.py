@@ -63,6 +63,9 @@ BACKWARD_REFERENCE = re.compile(
 # 참조 표현이 가리킬 수 있는 문단 범위
 REFERENCE_WINDOW = 3
 
+ACTION_SUBMIT = re.compile(r"^(?P<target>.+?)\s*(?:을|를)?\s*제출(?:하기)?$")
+GENERIC_ACTION_TARGETS = {"서류", "관련 서류", "자료", "관련 자료", "증빙", "관련 증빙"}
+
 
 def _default_contains(text: str, part: str) -> bool:
     return part in text
@@ -84,6 +87,57 @@ def _paragraph_text(paragraphs: list, index) -> str | None:
 
     text = paragraph.get("text")
     return text if isinstance(text, str) else None
+
+
+def input_paragraph_index(
+    paragraphs: list,
+    location: dict | None,
+    quote: str | None = None,
+) -> int | None:
+    """원문 위치를 모델 입력 ``paragraphs`` 배열 위치로 안전하게 역매핑한다.
+
+    ``source_location.paragraph_index``는 원본 문단 번호이고 ``input_index``는
+    모델 입력 배열 위치다. 따라서 원문 번호를 배열 첨자로 사용하지 않고,
+    전체 source_location이 일치하는 문단을 찾는다. 인용문은 위치 매핑을
+    보조 검증할 뿐이며 위치가 없거나 후보가 여러 개면 텍스트만으로 임의
+    선택하지 않는다.
+    """
+    if not isinstance(location, dict):
+        return None
+
+    adapter_input = any(
+        isinstance(paragraph, dict) and "input_index" in paragraph
+        for paragraph in paragraphs
+    )
+    if not adapter_input:
+        index = location.get("paragraph_index")
+        if type(index) is not int or not 0 <= index < len(paragraphs):
+            return None
+        paragraph = paragraphs[index]
+        if not isinstance(paragraph, dict):
+            return None
+        text = paragraph.get("text")
+        if isinstance(quote, str) and (
+            not isinstance(text, str) or quote not in text
+        ):
+            return None
+        return index
+
+    matches = [
+        index
+        for index, paragraph in enumerate(paragraphs)
+        if isinstance(paragraph, dict)
+        and paragraph.get("source_location") == location
+    ]
+
+    if isinstance(quote, str):
+        matches = [
+            index
+            for index in matches
+            if quote in (paragraphs[index].get("text") or "")
+        ]
+
+    return matches[0] if len(matches) == 1 else None
 
 
 def paragraph_section(paragraphs: list, index) -> str | None:
@@ -210,12 +264,64 @@ def obligation_key(paragraphs: list, index, date_text: str | None = None) -> tup
     clause = clause_containing(text, date_text)
     line = LABEL_PREFIX.sub("", clause.strip())
     line = DATE_PATTERN.sub("<DATE>", line)
+    line = line.rstrip(".。")
 
     return (
         paragraph_section(paragraphs, index),
         recruitment_round(paragraphs, index, clause),
         re.sub(r"\s+", "", line),
     )
+
+
+def item_obligation_key(paragraphs: list, item: dict) -> tuple | None:
+    """출력 항목의 안전한 입력 위치와 행동 대상을 사용해 의무 키를 만든다."""
+    if not isinstance(item, dict):
+        return None
+
+    quote = item.get("evidence_quote")
+    index = input_paragraph_index(
+        paragraphs,
+        item.get("source_location"),
+        quote if isinstance(quote, str) else None,
+    )
+    if index is None:
+        return None
+
+    text = _paragraph_text(paragraphs, index)
+    if text is None:
+        return None
+
+    normalized = item.get("normalized_value")
+    action = normalized.get("action") if isinstance(normalized, dict) else None
+
+    if isinstance(action, str):
+        action_match = ACTION_SUBMIT.fullmatch(action.strip())
+        target = action_match.group("target").strip() if action_match else None
+        if (
+            target
+            and target not in GENERIC_ACTION_TARGETS
+            and text.count(target) == 1
+        ):
+            return obligation_key(paragraphs, index, target)
+
+    fragments = (item.get("source_value"), quote)
+
+    for fragment in fragments:
+        if not isinstance(fragment, str) or not fragment:
+            continue
+        start = text.find(fragment)
+        if start == -1:
+            continue
+        end = start + len(fragment)
+        if any(
+            start < boundary.start() < end
+            and text[boundary.end():end].strip(" \t\r\n.。")
+            for boundary in CLAUSE_BOUNDARY.finditer(text)
+        ):
+            continue
+        return obligation_key(paragraphs, index, fragment)
+
+    return None
 
 
 def referenced_paragraphs(paragraphs: list, index) -> list[int]:

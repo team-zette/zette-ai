@@ -20,6 +20,8 @@ from ai.extraction_errors import ExtractionInputError, OutputValidationError
 from ai.document_obligation import contradicts_required, supports_required
 from ai.schedule_context import (
     classify_conflict_dates,
+    input_paragraph_index,
+    item_obligation_key,
     obligation_key,
     referenced_paragraphs,
 )
@@ -874,7 +876,9 @@ def _complete_documents_from_actions(output: dict, paragraphs: list) -> None:
         if name is None or name in known_names:
             continue
 
-        paragraph_index = _paragraph_of(action)
+        paragraph_index = _paragraph_of(action, paragraphs)
+        if paragraph_index is None:
+            continue
         paragraph_text = (
             paragraphs[paragraph_index]["text"]
             if isinstance(paragraph_index, int) and 0 <= paragraph_index < len(paragraphs)
@@ -937,8 +941,13 @@ def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
         if item["item_status"] != "not_found"
     ]
     covered = {
-        item["source_location"].get("paragraph_index") for item in existing
+        index
+        for item in existing
+        if (index := _paragraph_of(item, paragraphs)) is not None
     }
+    coverage_uncertain = any(
+        _paragraph_of(item, paragraphs) is None for item in existing
+    )
     added = []
 
     for action in fields["required_actions"]:
@@ -954,7 +963,10 @@ def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
         ):
             continue
 
-        paragraph_index = action["source_location"].get("paragraph_index")
+        paragraph_index = _paragraph_of(action, paragraphs)
+
+        if paragraph_index is None or coverage_uncertain:
+            continue
 
         if paragraph_index in covered or covered.intersection(
             referenced_paragraphs(paragraphs, paragraph_index)
@@ -1007,9 +1019,14 @@ def _quote_linked(first: Any, second: Any) -> bool:
     )
 
 
-def _paragraph_of(item: dict):
+def _paragraph_of(item: dict, paragraphs: list):
     location = item.get("source_location")
-    return location.get("paragraph_index") if isinstance(location, dict) else None
+    quote = item.get("evidence_quote")
+    return input_paragraph_index(
+        paragraphs,
+        location if isinstance(location, dict) else None,
+        quote if isinstance(quote, str) else None,
+    )
 
 
 def _linked_deadline_ids(action: dict, deadlines: list, paragraphs: list) -> list[str]:
@@ -1023,14 +1040,18 @@ def _linked_deadline_ids(action: dict, deadlines: list, paragraphs: list) -> lis
     """
     normalized = action["normalized_value"]
     due_date = normalized.get("due_date")
-    action_paragraph = _paragraph_of(action)
+    action_paragraph = _paragraph_of(action, paragraphs)
+    if action_paragraph is None:
+        return []
     references = referenced_paragraphs(paragraphs, action_paragraph)
 
     usable = [
         deadline for deadline in deadlines
         if deadline["item_status"] != "not_found" and deadline.get("source_value")
     ]
-    same_paragraph = [d for d in usable if _paragraph_of(d) == action_paragraph]
+    same_paragraph = [
+        d for d in usable if _paragraph_of(d, paragraphs) == action_paragraph
+    ]
 
     if len(same_paragraph) <= 1:
         linked = [
@@ -1039,10 +1060,7 @@ def _linked_deadline_ids(action: dict, deadlines: list, paragraphs: list) -> lis
             or _same_date(d.get("normalized_value"), due_date)
         ]
     elif due_date is not None:
-        linked = [
-            d for d in same_paragraph
-            if _same_date(d.get("normalized_value"), due_date)
-        ]
+        linked = [d for d in same_paragraph if _same_date(d.get("normalized_value"), due_date)]
     else:
         overlapping = [
             d for d in same_paragraph
@@ -1052,9 +1070,18 @@ def _linked_deadline_ids(action: dict, deadlines: list, paragraphs: list) -> lis
 
     linked += [
         d for d in usable
-        if _paragraph_of(d) in references
+        if _paragraph_of(d, paragraphs) in references
         and _same_date(d.get("normalized_value"), due_date)
     ]
+
+    if isinstance(due_date, dict) and due_date.get("date_type") == "conflict":
+        action_key = item_obligation_key(paragraphs, action)
+        linked = [
+            deadline
+            for deadline in linked
+            if action_key is not None
+            and item_obligation_key(paragraphs, deadline) == action_key
+        ]
 
     return list(dict.fromkeys(d["item_id"] for d in linked))
 
@@ -1071,7 +1098,7 @@ def _document_key(document: dict):
     return source_value.strip() if isinstance(source_value, str) and source_value.strip() else None
 
 
-def _linked_document_ids(action: dict, documents: list) -> list[str]:
+def _linked_document_ids(action: dict, documents: list, paragraphs: list) -> list[str]:
     """실행사항과 원문 근거로 연결되는 서류 항목 ID를 찾는다.
 
     같은 문단에 있고 서류 이름이 실행사항의 인용문에 나와야 한다.
@@ -1081,7 +1108,9 @@ def _linked_document_ids(action: dict, documents: list) -> list[str]:
     """
     action_text = action["normalized_value"].get("action") or ""
     quote = action.get("evidence_quote") or ""
-    action_paragraph = _paragraph_of(action)
+    action_paragraph = _paragraph_of(action, paragraphs)
+    if action_paragraph is None:
+        return []
 
     candidates = []
 
@@ -1093,7 +1122,7 @@ def _linked_document_ids(action: dict, documents: list) -> list[str]:
 
         if (
             key
-            and _paragraph_of(document) == action_paragraph
+            and _paragraph_of(document, paragraphs) == action_paragraph
             and locate_text(quote, key) is not None
         ):
             candidates.append((document, key))
@@ -1125,7 +1154,7 @@ def _link_deadline_dependencies(output: dict, paragraphs: list) -> None:
             continue
 
         normalized["dependency_item_ids"] = (
-            _linked_document_ids(action, fields["required_documents"])
+            _linked_document_ids(action, fields["required_documents"], paragraphs)
             + _linked_deadline_ids(action, fields["final_deadlines"], paragraphs)
         )
 
@@ -1199,7 +1228,7 @@ def _flag_unresolved_due_dates(output: dict) -> None:
             action["review_note"] = f"{existing.strip()} {note}"
 
 
-def _propagate_conflicts_to_actions(output: dict) -> None:
+def _propagate_conflicts_to_actions(output: dict, paragraphs: list) -> None:
     """원문에 근거한 충돌 마감일을 관련 실행사항에 전달한다.
 
     직접 연결된 DL이 충돌인 경우에만 적용한다. 충돌 집합이 동일한
@@ -1226,9 +1255,12 @@ def _propagate_conflicts_to_actions(output: dict) -> None:
                 continue
             date = deadline.get("normalized_value")
             if isinstance(date, dict) and date.get("date_type") == "conflict":
-                if (_conflict_signature(date) is not None
-                        and deadline.get("source_location", {}).get("paragraph_index")
-                        == action.get("source_location", {}).get("paragraph_index")):
+                if (
+                    _conflict_signature(date) is not None
+                    and _paragraph_of(deadline, paragraphs)
+                    == _paragraph_of(action, paragraphs)
+                    and _paragraph_of(action, paragraphs) is not None
+                ):
                     direct_conflicts.append(deadline)
 
         if not direct_conflicts:
@@ -1242,12 +1274,21 @@ def _propagate_conflicts_to_actions(output: dict) -> None:
         if len(signatures) != 1:
             continue
         signature = next(iter(signatures))
+        action_key = item_obligation_key(paragraphs, action)
+        direct_keys = {
+            item_obligation_key(paragraphs, deadline)
+            for deadline in direct_conflicts
+        }
+        if None in direct_keys or len(direct_keys) != 1 or action_key not in direct_keys:
+            continue
+        obligation = next(iter(direct_keys))
         for deadline in deadlines:
             date = deadline.get("normalized_value")
             if (deadline.get("item_status") == "present"
                     and isinstance(date, dict)
                     and date.get("date_type") == "conflict"
                     and _conflict_signature(date) == signature
+                    and item_obligation_key(paragraphs, deadline) == obligation
                     and deadline["item_id"] not in dependencies):
                 dependencies.append(deadline["item_id"])
 
@@ -1873,7 +1914,7 @@ def normalize_extraction(
     _complete_documents_from_actions(output, paragraphs)
     _complete_deadlines_from_actions(output, paragraphs)
     _link_deadline_dependencies(output, paragraphs)
-    _propagate_conflicts_to_actions(output)
+    _propagate_conflicts_to_actions(output, paragraphs)
     _flag_unresolved_due_dates(output)
 
     return output
