@@ -3,8 +3,9 @@
 - 프로젝트: Zette — AI 공공문서 실행사항 추출 및 일정 관리 서비스
 - 문서 상태: **협의 결과 반영 완료 (구현 세부사항 일부 미결)**
 - 담당: AI / 백엔드
-- 기준 계약 버전: `0.1.1`
-- 기준 결과 스키마 버전: `1.0.0`
+- 배포 기준 계약 버전: `0.1.1`
+- 배포 기준 결과 스키마 버전: `1.0.0`
+- 협의 대기 계약 버전: `0.2.0` / `1.1.0`
 
 ## 1. 목적
 
@@ -23,15 +24,29 @@
 | 확인 필요 | 제안 또는 질문 단계이며 상대방의 최종 확인이 필요하다 |
 | 미결 | 세부 규칙을 추후 협의한다 |
 
-### 참고 문서
+### 계약별 참고 문서
 
-- `docs/ai_module_contract.md`
-- `docs/success_result_contract.md`
-- `docs/failure_result_contract.md`
-- `docs/schemas/analysis_success.schema.json`
-- `docs/schemas/analysis_failure.schema.json`
-- `docs/examples/analysis_success.json`
-- `docs/examples/failures/`
+현재 외부 연동의 배포 기준은 아래 동결 스냅샷이다.
+
+- 성공 봉투 `0.1.1` / 결과 `1.0.0`:
+  [`schemas/legacy/analysis_success-0.1.1.schema.json`](schemas/legacy/analysis_success-0.1.1.schema.json)
+- 실패 봉투 `0.1.1` / 결과 `1.0.0`:
+  [`schemas/legacy/analysis_failure-0.1.1.schema.json`](schemas/legacy/analysis_failure-0.1.1.schema.json)
+- 결과 필드 `1.0.0`:
+  [`../evaluation/schemas/answer_key.schema.json`](../evaluation/schemas/answer_key.schema.json)
+
+아래 문서와 스키마는 배포 게이트 대기 중인 새 `0.2.0` / `1.1.0` 계약만
+설명한다. 레거시 외부 응답을 검증할 때 이 파일을 사용하지 않는다.
+
+- [`success_result_contract.md`](success_result_contract.md) 및
+  [`schemas/analysis_success.schema.json`](schemas/analysis_success.schema.json)
+- [`failure_result_contract.md`](failure_result_contract.md) 및
+  [`schemas/analysis_failure.schema.json`](schemas/analysis_failure.schema.json)
+- [`../evaluation/schemas/answer_key_v1.1.schema.json`](../evaluation/schemas/answer_key_v1.1.schema.json)
+- 새 계약 합성 예시: [`examples/analysis_success.json`](examples/analysis_success.json),
+  [`examples/failures/`](examples/failures/)
+
+공통 상위 맥락은 [`ai_module_contract.md`](ai_module_contract.md)를 참고한다.
 
 ## 2. 기존 계약에서 확정된 사항
 
@@ -49,7 +64,18 @@
 | 결과 확정 | 사용자가 검토·수정 후 확정 |
 | 임시 파일 | 정상 완료 또는 최종 실패·시간초과 시 삭제 |
 
-성공·실패 응답은 `contract_schema_version=0.1.1`, `result_schema_version=1.0.0`을 기준으로 한다.
+성공·실패 응답은 현재 배포 게이트가 열릴 때까지
+`contract_schema_version=0.1.1`, `result_schema_version=1.0.0`을 기준으로 한다.
+`coverage`, `review_evidence`, `unverified`를 포함하는 `0.2.0`/`1.1.0`은
+백엔드·프론트엔드 소비자 합의와 배포 게이트 통과 전에는 요청하거나 반환하지 않는다.
+
+| 실행 경로 | 반환 계약 | 활성 조건 |
+|---|---|---|
+| 현재 외부 연동 | `0.1.1` / `1.0.0` | 기본값; 기존 소비자와 동결 평가 자산 유지 |
+| 새 결과 계약 | `0.2.0` / `1.1.0` | 백엔드·프론트엔드 소비자 합의 및 배포 게이트 통과 후 명시적 활성화 |
+
+게이트가 닫힌 실행은 부분 OCR을 `unverified` 성공으로 반환하지 않고 `OCR_FAILED`로
+끝낸다. 게이트 상태·소비자별 전환 시점은 이 문서에서 임의로 확정하지 않는다.
 
 ## 3. 최초 연동 방식
 
@@ -60,6 +86,8 @@
 백엔드는 사용자 요청을 접수한 후 작업 식별자를 반환하며, 별도 작업 실행 과정에서 AI 모듈을 동기 호출한다. 백엔드는 AI 응답을 기다리는 동안 프론트엔드에 `processing` 상태를 제공한다.
 
 AI 모듈 자체에는 초기 버전에서 별도의 비동기 작업 조회 API를 구현하지 않는다.
+
+AI 모듈의 동기 분석 단일 진입점은 `ai.analysis_execution.execute_document_analysis`다. 실제 HTTP 핸들러와 요청 변환은 백엔드 연동 작업에서 이 진입점에 연결하며, 이 저장소의 현재 변경은 서버·API 핸들러를 추가하지 않는다.
 
 백엔드와 AI는 코드와 서버 프로세스를 분리하되, 같은 서버에 함께 배포하여 HTTP로 호출하는 구성을 기본으로 한다. 이 배포 구성은 백엔드 결정이다.
 
@@ -86,6 +114,10 @@ AI 모듈 자체에는 초기 버전에서 별도의 비동기 작업 조회 API
 - AI 모듈은 한 번의 분석 실행에 대한 성공 또는 실패 결과를 반환한다.
 - AI 모듈은 백엔드의 작업 상태를 직접 변경하지 않는다.
 - AI 모듈의 성공 응답만으로 사용자 분석 작업이 최종 성공했다고 간주하지 않는다.
+
+### 3.3 후속 의존성 개선
+
+PyMuPDF의 SWIG 확장이 Python 3.12에서 `DeprecationWarning`을 낼 수 있다. 이는 현재 계약·추출 동작과 분리된 의존성 개선 사항이며, 라이브러리 업그레이드는 별도 호환성 검증 후 결정한다.
 
 ## 4. 파일 전달 방식
 
@@ -212,6 +244,12 @@ AI 모듈 자체에는 초기 버전에서 별도의 비동기 작업 조회 API
 AI 모듈은 요청받은 `analysis_job_id`와 `attempt_id`를 결과에 그대로 포함해야 한다.
 
 관련 원문은 있으나 확정할 근거가 부족한 경우에는 `insufficient_evidence`와 `review_required=true`로 성공 결과에 포함한다. 원문에 없는 인용이나 값을 생성한 경우는 기존 계약대로 `OUTPUT_VALIDATION_FAILED`로 구분한다.
+
+새 계약의 배포 게이트가 열린 뒤에만 `analysis_result.coverage`와
+`review_evidence`를 함께 반환한다. 그때 `coverage.status=partial`은 문서 전체
+부재를 주장할 수 없음을 뜻하며, `unverified`에는 값·인용 없이 누락 범위와
+`incomplete_coverage` 검토 사유만 담는다. 이 전환의 소비자 표시·저장 방식은
+현재 문서에서 확정하지 않는다.
 
 백엔드는 성공 응답을 수신한 후에도 JSON Schema 검증과 현재 작업 상태 확인을 수행한다.
 

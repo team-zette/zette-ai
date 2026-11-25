@@ -30,8 +30,16 @@ YEAR_PATTERN = re.compile(r"^[0-9]{4}$")
 MONTH_PATTERN = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 
 
-def lint_answer(data: dict) -> list[str]:
-    """JSON Schema만으로 강제하기 어려운 문서 내부 불변조건을 검사한다."""
+def lint_answer(
+    data: dict,
+    *,
+    enforce_current_contract: bool = False,
+) -> list[str]:
+    """JSON Schema만으로 강제하기 어려운 문서 내부 불변조건을 검사한다.
+
+    ``1.0.0`` 동결 평가 자산은 당시의 not_found 검토 표현을 보존한다.
+    현재 운영 결과만 1.1.0의 not_found·unverified 의미 규칙을 강제한다.
+    """
     errors: list[str] = []
     ids: list[str] = []
     fields = data["fields"]
@@ -61,6 +69,22 @@ def lint_answer(data: dict) -> list[str]:
             ids.append(item_id)
             if not item_id.startswith(expected_prefix):
                 errors.append(f"{field_name}: {item_id}는 {expected_prefix} 접두어가 아님")
+            if enforce_current_contract and item["item_status"] == "not_found":
+                if item.get("review_required") is not False:
+                    errors.append(f"{item_id}: not_found는 review_required=false여야 함")
+                if item.get("review_reasons"):
+                    errors.append(f"{item_id}: not_found에는 검토 사유가 있으면 안 됨")
+                if item.get("review_note") is not None:
+                    errors.append(f"{item_id}: not_found의 review_note는 null이어야 함")
+            if enforce_current_contract and item["item_status"] == "unverified":
+                if item.get("source_value") is not None or item.get("evidence_quote") is not None:
+                    errors.append(f"{item_id}: unverified는 값과 인용을 보존하면 안 됨")
+                if item.get("normalized_value") is not None:
+                    errors.append(f"{item_id}: unverified의 normalized_value는 null이어야 함")
+                if item.get("review_required") is not True:
+                    errors.append(f"{item_id}: unverified는 검토가 필수임")
+                if "incomplete_coverage" not in item.get("review_reasons", []):
+                    errors.append(f"{item_id}: unverified에는 incomplete_coverage가 필요함")
     if len(ids) != len(set(ids)):
         errors.append("문서 안에 중복 item_id가 있음")
 

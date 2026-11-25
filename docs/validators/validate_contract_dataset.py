@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
+from jsonschema import Draft202012Validator, FormatChecker
+from referencing import Registry, Resource
+
 from validate_contract_examples import (
-    ANSWER_SCHEMA_PATH,
-    SCHEMA_PATH,
+    LEGACY_ANSWER_SCHEMA_PATH,
     load_json,
-    validate_success_example,
+    validate_execution_metadata,
 )
 
 
@@ -30,6 +33,35 @@ FILE_TYPES = {
     ".jpeg": ("image", "image/jpeg"),
     ".png": ("image", "image/png"),
 }
+
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from evaluation.validators.validation_helpers import lint_answer  # noqa: E402
+from ai.contract_schema_loader import load_envelope_schema  # noqa: E402
+
+
+def validate_legacy_success_example(
+    example: dict[str, Any],
+    answer_schema: dict[str, Any],
+) -> list[str]:
+    """1.0.0 정답과 0.1.1 봉투의 동결 호환성을 별도로 확인한다."""
+    schema = load_envelope_schema("0.1.1", "1.0.0", "success")
+    answer_id = answer_schema.get("$id")
+    if not isinstance(answer_id, str):
+        return ["레거시 정답표 스키마에 $id가 없습니다."]
+    registry = Registry().with_resource(answer_id, Resource.from_contents(answer_schema))
+    validator = Draft202012Validator(schema, registry=registry, format_checker=FormatChecker())
+    errors = [
+        f"{'.'.join(str(part) for part in error.absolute_path) or '$'}: {error.message}"
+        for error in sorted(validator.iter_errors(example), key=lambda item: str(item.path))
+    ]
+    if not errors:
+        fields = example.get("analysis_result", {}).get("fields")
+        if isinstance(fields, dict):
+            errors.extend(lint_answer({"fields": fields}))
+        errors.extend(validate_execution_metadata(example["execution_metadata"]))
+    return errors
 
 
 def build_success_fixture(label: dict[str, Any]) -> dict[str, Any]:
@@ -96,17 +128,15 @@ def main() -> int:
         )
         return 1
 
-    schema = load_json(SCHEMA_PATH)
-    answer_schema = load_json(ANSWER_SCHEMA_PATH)
+    answer_schema = load_json(LEGACY_ANSWER_SCHEMA_PATH)
     errors: list[str] = []
     for label_path in label_paths:
         label = json.loads(label_path.read_text(encoding="utf-8"))
         sync_fixture = build_success_fixture(label)
         errors.extend(
             f"{label_path.name}/sync: {error}"
-            for error in validate_success_example(
+            for error in validate_legacy_success_example(
                 sync_fixture,
-                schema,
                 answer_schema,
             )
         )
@@ -117,9 +147,8 @@ def main() -> int:
         )
         errors.extend(
             f"{label_path.name}/async: {error}"
-            for error in validate_success_example(
+            for error in validate_legacy_success_example(
                 async_fixture,
-                schema,
                 answer_schema,
             )
         )

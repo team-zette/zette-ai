@@ -1,0 +1,37 @@
+{
+  "schema_version": "1.0.0",
+  "synthetic": true,
+  "notice": "실제 원본·모델 응답·정답값을 포함하지 않는 공개 합성 검증 라벨 예시입니다.",
+  "labels": [
+    {
+      "schema_version": "1.0.0",
+      "artifact_kind": "validation_expectations",
+      "document": {
+        "document_id": "SYN-VALIDATION-01",
+        "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_classification": "synthetic",
+        "user_upload": false
+      },
+      "items": [
+        {
+          "field_name": "periods",
+          "item_id": "PER-001",
+          "source_truth_status": "verified_original",
+          "supported_value": true,
+          "expected_validation_decision": "accept",
+          "expected_review_required": false,
+          "expected_date_conflict": false
+        },
+        {
+          "field_name": "final_deadlines",
+          "item_id": "DL-001",
+          "source_truth_status": "verified_original",
+          "supported_value": false,
+          "expected_validation_decision": "review",
+          "expected_review_required": true,
+          "expected_date_conflict": true
+        }
+      ]
+    }
+  ]
+}

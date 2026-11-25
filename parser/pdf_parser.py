@@ -2,11 +2,13 @@ from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 import re
+from time import perf_counter
 
 import pymupdf
 from PIL import Image
 
 from parser.errors import OCRError, ParserError
+from parser.deadline import parse_deadline, remaining_seconds
 from parser.image_ocr import configure_tesseract, ocr_image_data
 
 
@@ -317,7 +319,12 @@ def _detect_numeric_conflicts(
     return warnings
 
 
-def extract_pdf_text(file_path: str) -> list[dict]:
+def extract_pdf_text(
+    file_path: str,
+    *,
+    deadline_at=None,
+    return_margin_sec: float = 0.0,
+) -> list[dict]:
     path = Path(file_path)
 
     if not path.is_file():
@@ -325,8 +332,23 @@ def extract_pdf_text(file_path: str) -> list[dict]:
             f"파일을 찾을 수 없습니다: {file_path}"
         )
 
+    deadline = parse_deadline(deadline_at)
+    # PDF open 자체도 파일 크기에 따라 유의미한 시간이 걸릴 수 있다.
+    remaining_seconds(deadline, return_margin_sec=return_margin_sec)
     results = []
     tesseract_ready = False
+
+    def invoke_ocr(image, *, psm):
+        """기존 OCR 호출 형태를 보존하면서 deadline이 있을 때만 timeout을 준다."""
+        timeout_sec = remaining_seconds(
+            deadline,
+            return_margin_sec=return_margin_sec,
+        )
+        if timeout_sec is None:
+            if psm == 3:
+                return ocr_image_data(image)
+            return ocr_image_data(image, psm=psm)
+        return ocr_image_data(image, psm=psm, timeout_sec=timeout_sec)
 
     def run_ocr(
         page,
@@ -337,6 +359,11 @@ def extract_pdf_text(file_path: str) -> list[dict]:
     ):
         nonlocal tesseract_ready
 
+        remaining_seconds(
+            deadline,
+            return_margin_sec=return_margin_sec,
+        )
+
         image = _render_region(
             page, region, scale
         )
@@ -344,31 +371,19 @@ def extract_pdf_text(file_path: str) -> list[dict]:
         if _is_blank(image):
             return []
 
-        if not tesseract_ready:
-            configure_tesseract()
-            tesseract_ready = True
-
         page_state["ocr_attempted"] = True
+        ocr_started = perf_counter()
 
         try:
+            if not tesseract_ready:
+                configure_tesseract()
+                tesseract_ready = True
+
             # 기존 PSM 3 호출 방식은 유지한다.
-            if psm == 3:
-                data = ocr_image_data(image)
-            else:
-                data = ocr_image_data(
-                    image, psm=psm
-                )
+            data = invoke_ocr(image, psm=psm)
 
             flipped_image = image.rotate(180)
-
-            if psm == 3:
-                flipped_data = ocr_image_data(
-                    flipped_image
-                )
-            else:
-                flipped_data = ocr_image_data(
-                    flipped_image, psm=psm
-                )
+            flipped_data = invoke_ocr(flipped_image, psm=psm)
 
             flipped = (
                 _ocr_quality(flipped_data)
@@ -378,20 +393,21 @@ def extract_pdf_text(file_path: str) -> list[dict]:
             if flipped:
                 data = flipped_data
 
+            return _group_lines(
+                data,
+                region,
+                image.size,
+                flipped,
+                scale,
+                page=page,
+            )
         except OCRError as exc:
             raise OCRError(
                 f"{page.number + 1}페이지: {exc}",
                 reason=exc.reason,
             ) from exc
-
-        return _group_lines(
-            data,
-            region,
-            image.size,
-            flipped,
-            scale,
-            page=page,
-        )
+        finally:
+            page_state["ocr_duration_seconds"] += max(0.0, perf_counter() - ocr_started)
 
     try:
         with pymupdf.open(path) as document:
@@ -404,9 +420,14 @@ def extract_pdf_text(file_path: str) -> list[dict]:
             for page_number, page in enumerate(
                 document, start=1
             ):
+                remaining_seconds(
+                    deadline,
+                    return_margin_sec=return_margin_sec,
+                )
                 blocks = []
                 page_state = {
-                    "ocr_attempted": False
+                    "ocr_attempted": False,
+                    "ocr_duration_seconds": 0.0,
                 }
                 warnings = []
 
@@ -561,6 +582,11 @@ def extract_pdf_text(file_path: str) -> list[dict]:
                     "blocks": blocks,
                     "ocr_attempted": (
                         page_state["ocr_attempted"]
+                    ),
+                    "ocr_duration_ms": (
+                        max(1, int(page_state["ocr_duration_seconds"] * 1000 + 0.999999))
+                        if page_state["ocr_attempted"]
+                        else 0
                     ),
                 }
 

@@ -16,6 +16,9 @@
 - `documents/document_registry.csv`: 출처 URL, 이용 근거, 해시와 요약 메타데이터
 - `labels/label_manifest.csv`: 문서별 집계만 포함한 공개 통계
 - `scripts/extract_evidence.py`: 비공개 경로를 입력으로 받는 범용 추출 로직
+- `validation_baseline.py`, `schemas/validation_label.schema.json`,
+  `examples/validation_scenarios.json`: 실제 문서·응답을 포함하지 않는 V1 기준선과
+  원문 검증 라벨의 구조·동결 도구 및 합성 예시
 - `README.md`, 루트 `README.md`, `.gitignore`, `requirements.txt`
 
 ## B: 수정 후 공개 가능
@@ -33,10 +36,17 @@
 - `evidence_text/`: 원문의 상당 부분을 복원할 수 있는 추출 텍스트 포함
 - `examples/Y01_youth_moving_brokerage_support_answer.json`: 실제 원문 인용과 정답 포함
 - `scripts/build_labels.py`: 실제 12건의 원문값·정규화값·근거를 하드코딩함
+- `validation_baselines/`, `labels/validation/`, `validation_reports/`: 원시 모델
+  응답·결합 추적·원문 검증 라벨·측정 결과를 포함할 수 있는 비공개 자산
 
 위 파일은 삭제하거나 내용을 임의 변경하지 않고 로컬에 보존하며 `.gitignore`로
 공개 업로드를 차단합니다. 실제 라벨의 경로 메타데이터만 현재 디렉터리 구조에
 맞게 갱신합니다.
+
+비공개 기준선·검증 라벨 도구는 프로젝트 내부의 정확한 역할 경로만 허용하고,
+외부의 같은 이름 디렉터리·심볼릭 링크·경로 순회·기존 묶음 덮어쓰기를 거부합니다.
+이는 코드로 확정 가능한 저장 경계와 무결성 보호만 다룹니다. 저장 승인, 암호화,
+접근 권한과 보존 기간은 별도 운영 합의가 필요하며 이 검토에서 확정하지 않습니다.
 
 ## D: 추가 확인 필요
 

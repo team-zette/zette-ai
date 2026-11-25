@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 import time
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -88,6 +89,7 @@ CALL_TIMEOUT_SEC = 30.0
 RETURN_MARGIN_SEC = float(
     os.getenv("GEMINI_RETURN_MARGIN_SEC", "10")
 )
+DEBUG_ARTIFACT_SCOPES = {"synthetic_development", "internal_evaluation"}
 
 
 # =========================================================
@@ -161,15 +163,44 @@ def load_example(example_id="multiple_schedules"):
 # =========================================================
 
 def load_output_schema():
-    schema_path = (
-        ROOT
-        / "evaluation"
-        / "schemas"
-        / "answer_key.schema.json"
-    )
+    """현재 결과 계약의 fields 검증 스키마를 외부 참조 없이 반환한다.
 
-    schema = json.loads(
-        schema_path.read_text(encoding="utf-8")
+    1.1.0은 1.0.0 정규화 정의를 재사용한다. Gemini 응답 검증은 네트워크
+    스키마 조회를 해서는 안 되므로, 여기에서 레거시 정의를 로컬로 포함한다.
+    """
+    schema_path = ROOT / "evaluation" / "schemas" / "answer_key_v1.1.schema.json"
+    legacy_path = ROOT / "evaluation" / "schemas" / "answer_key.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    legacy = json.loads(legacy_path.read_text(encoding="utf-8"))
+    legacy_id = legacy["$id"]
+
+    def rewrite_references(value, *, legacy_definitions: bool = False):
+        if isinstance(value, list):
+            return [rewrite_references(item, legacy_definitions=legacy_definitions) for item in value]
+        if not isinstance(value, dict):
+            return value
+        copied = {}
+        for key, item in value.items():
+            if key == "$ref" and isinstance(item, str):
+                if item.startswith(f"{legacy_id}#/$defs/"):
+                    copied[key] = item.replace(
+                        f"{legacy_id}#/$defs/", "#/$defs/legacy_definitions/", 1
+                    )
+                elif legacy_definitions and item.startswith("#/$defs/"):
+                    copied[key] = item.replace(
+                        "#/$defs/", "#/$defs/legacy_definitions/", 1
+                    )
+                else:
+                    copied[key] = item
+            else:
+                copied[key] = rewrite_references(
+                    item, legacy_definitions=legacy_definitions
+                )
+        return copied
+
+    schema = rewrite_references(schema)
+    schema.setdefault("$defs", {})["legacy_definitions"] = rewrite_references(
+        deepcopy(legacy.get("$defs", {})), legacy_definitions=True
     )
 
     return {
@@ -229,7 +260,7 @@ def validate_extraction_result(result):
             reason="SCHEMA_MISMATCH",
         )
 
-    lint_errors = lint_answer(result)
+    lint_errors = lint_answer(result, enforce_current_contract=True)
 
     if lint_errors:
         details = "\n".join(
@@ -291,13 +322,18 @@ def _seconds_left(deadline):
     ).total_seconds()
 
 
-def _call_timeout_sec(deadline):
+def _call_timeout_sec(deadline, *, return_margin_sec=RETURN_MARGIN_SEC):
+    if isinstance(return_margin_sec, bool) or not isinstance(return_margin_sec, (int, float)) or return_margin_sec < 0:
+        raise ExtractionInputError(
+            "return_margin_sec은 0 이상의 숫자여야 합니다.",
+            reason="INVALID_DEADLINE",
+        )
     left = _seconds_left(deadline)
 
     if left is None:
         return CALL_TIMEOUT_SEC
 
-    usable = left - RETURN_MARGIN_SEC
+    usable = left - return_margin_sec
 
     if usable <= 0:
         raise ExecutionTimeoutError(
@@ -399,7 +435,10 @@ def print_usage(response, elapsed):
 # 8. 디버그 저장
 # =========================================================
 
-def _debug_dir():
+def _debug_dir(artifact_scope=None):
+    """승인된 합성·내부 평가 실행에만 진단 저장소를 연다."""
+    if artifact_scope not in DEBUG_ARTIFACT_SCOPES:
+        return None
     value = os.getenv("GEMINI_DEBUG_DIR")
 
     if not value:
@@ -415,8 +454,9 @@ def _debug_dir():
     return path
 
 
-def save_debug_response(response_text, example_id, error_type):
-    debug_dir = _debug_dir()
+def save_debug_response(response_text, example_id, error_type, *, artifact_scope=None):
+    """명시적으로 분류된 비운영 실행의 원시 응답만 보관한다."""
+    debug_dir = _debug_dir(artifact_scope)
 
     if debug_dir is None:
         return None
@@ -435,13 +475,14 @@ def save_debug_response(response_text, example_id, error_type):
         encoding="utf-8",
     )
 
-    print(f"\n검증 실패 응답 저장: {debug_path}")
+    print("\n검증 실패 응답을 설정된 디버그 저장소에 보관했습니다.")
 
     return debug_path
 
 
-def save_success_output(result, example_id):
-    debug_dir = _debug_dir()
+def save_success_output(result, example_id, *, artifact_scope=None):
+    """명시적으로 분류된 비운영 실행의 성공 결과만 보관한다."""
+    debug_dir = _debug_dir(artifact_scope)
 
     if debug_dir is None:
         return None
@@ -459,7 +500,7 @@ def save_success_output(result, example_id):
         encoding="utf-8",
     )
 
-    print(f"성공 응답 저장: {output_path}")
+    print("성공 응답을 설정된 디버그 저장소에 보관했습니다.")
 
     return output_path
 
@@ -827,6 +868,7 @@ def _process_response(
     source_adapter=None,
     *,
     hybrid=False,
+    debug_artifact_scope=None,
 ):
     """응답 파싱 → 인용 복구 → 정규화 → 검증."""
 
@@ -852,6 +894,7 @@ def _process_response(
             response_text=response.text,
             example_id=example_id,
             error_type="invalid_json",
+            artifact_scope=debug_artifact_scope,
         )
 
         raise OutputValidationError(
@@ -865,6 +908,7 @@ def _process_response(
             response_text=response.text,
             example_id=example_id,
             error_type="invalid_structure",
+            artifact_scope=debug_artifact_scope,
         )
         raise OutputValidationError(
             "Gemini 응답의 최상위 값은 JSON 객체여야 합니다.",
@@ -917,6 +961,7 @@ def _process_response(
             ),
             example_id=example_id,
             error_type="validation_failed",
+            artifact_scope=debug_artifact_scope,
         )
 
         raise
@@ -952,6 +997,8 @@ def extract_information_with_metadata(
     *,
     hybrid=False,
     model_id=None,
+    return_margin_sec=None,
+    debug_artifact_scope=None,
 ):
     """
     정보를 추출하고 (결과, 실행 메타데이터)를 반환한다.
@@ -994,6 +1041,9 @@ def extract_information_with_metadata(
         )
 
     deadline = _parse_deadline(deadline_at)
+    effective_return_margin_sec = (
+        RETURN_MARGIN_SEC if return_margin_sec is None else return_margin_sec
+    )
 
     # 프롬프트 중복 결합 제거
     full_instruction = system_instruction
@@ -1004,7 +1054,10 @@ def extract_information_with_metadata(
     )
 
     for attempt in range(MAX_ATTEMPTS):
-        timeout_sec = _call_timeout_sec(deadline)
+        timeout_sec = _call_timeout_sec(
+            deadline,
+            return_margin_sec=effective_return_margin_sec,
+        )
         client = _make_client(api_key, timeout_sec)
 
         start = time.perf_counter()
@@ -1065,7 +1118,7 @@ def extract_information_with_metadata(
 
             if (
                 left is not None
-                and left - RETURN_MARGIN_SEC - wait_seconds <= 0
+                and left - effective_return_margin_sec - wait_seconds <= 0
             ):
                 raise ExecutionTimeoutError(
                     "재시도할 시간이 남지 않았습니다.",
@@ -1099,6 +1152,7 @@ def extract_information_with_metadata(
             example_id,
             source_adapter=source_adapter,
             hybrid=hybrid,
+            debug_artifact_scope=debug_artifact_scope,
         )
 
         metadata = {
@@ -1125,6 +1179,9 @@ def extract_information(
     example_id="unknown",
     deadline_at=None,
     source_adapter=None,
+    *,
+    return_margin_sec=None,
+    debug_artifact_scope=None,
 ):
     """기존 호환용: 결과만 반환한다."""
 
@@ -1134,6 +1191,8 @@ def extract_information(
         example_id=example_id,
         deadline_at=deadline_at,
         source_adapter=source_adapter,
+        return_margin_sec=return_margin_sec,
+        debug_artifact_scope=debug_artifact_scope,
     )
 
     return result
@@ -1175,11 +1234,13 @@ if __name__ == "__main__":
         system_instruction=instruction,
         example_id=example["example_id"],
         deadline_at=deadline_at,
+        debug_artifact_scope="synthetic_development",
     )
 
     save_success_output(
         result,
         example["example_id"],
+        artifact_scope="synthetic_development",
     )
 
     print("\n========== 최종 추출 결과 ==========")

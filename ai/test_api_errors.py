@@ -56,6 +56,30 @@ class TestGeminiAPIErrors(unittest.TestCase):
         self.assertEqual(client.models.generate_content.call_count, 3)
         print("PASS: 서버 오류 3회 재시도")
 
+    def test_retry_uses_per_request_return_margin(self):
+        exc = errors.ServerError(
+            code=503,
+            response_json={"error": {"message": "Service unavailable"}},
+        )
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = exc
+
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
+            patch.object(extractor.genai, "Client", return_value=mock_client),
+            patch.object(extractor, "_seconds_left", return_value=2.5),
+            patch.object(extractor.time, "sleep") as sleep,
+        ):
+            with self.assertRaises(ExecutionTimeoutError) as context:
+                extractor.extract_information(
+                    document_input={"paragraphs": [{"paragraph_index": 0, "text": "테스트"}]},
+                    system_instruction="재시도 여유 시간 테스트",
+                    return_margin_sec=2,
+                )
+
+        self.assertEqual(context.exception.reason, "DEADLINE_EXCEEDED")
+        sleep.assert_not_called()
+
     def test_quota_error(self):
         exc, client = self.run_with_error(
             errors.ClientError(

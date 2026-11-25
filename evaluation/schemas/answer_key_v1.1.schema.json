@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/schemas/support-document-answer-key-1.1.0.json",
+  "title": "지원사업 문서 정답표 1.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "document", "fields"],
+  "properties": {
+    "schema_version": {"const": "1.1.0"},
+    "document": {"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/document_metadata"},
+    "fields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eligibility_conditions", "periods", "final_deadlines",
+        "required_documents", "application_methods", "required_actions"
+      ],
+      "properties": {
+        "eligibility_conditions": {"$ref": "#/$defs/eligibility_array"},
+        "periods": {"$ref": "#/$defs/period_array"},
+        "final_deadlines": {"$ref": "#/$defs/deadline_array"},
+        "required_documents": {"$ref": "#/$defs/required_document_array"},
+        "application_methods": {"$ref": "#/$defs/application_method_array"},
+        "required_actions": {"$ref": "#/$defs/required_action_array"}
+      }
+    }
+  },
+  "$defs": {
+    "source_location": {"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/source_location"},
+    "review_reason": {
+      "enum": [
+        "ambiguous_source", "conflicting_source", "missing_context", "date_incomplete",
+        "normalization_uncertain", "evidence_insufficient", "cross_document_dependency",
+        "exception_complex", "incomplete_coverage", "other"
+      ]
+    },
+    "base_item": {
+      "type": "object",
+      "required": [
+        "item_id", "item_status", "source_value", "evidence_quote", "source_location",
+        "review_required", "review_reasons", "review_note"
+      ],
+      "properties": {
+        "item_id": {"type": "string", "pattern": "^[A-Z]{2,4}-[0-9]{3}$"},
+        "item_status": {"enum": ["present", "not_found", "insufficient_evidence", "unverified", "not_applicable"]},
+        "source_value": {"type": ["string", "null"]},
+        "evidence_quote": {"type": ["string", "null"]},
+        "source_location": {"$ref": "#/$defs/source_location"},
+        "review_required": {"type": "boolean"},
+        "review_reasons": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/review_reason"}},
+        "review_note": {"type": ["string", "null"]}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"item_status": {"const": "present"}}, "required": ["item_status"]},
+          "then": {"properties": {"source_value": {"type": "string", "minLength": 1}, "evidence_quote": {"type": "string", "minLength": 1}}}
+        },
+        {
+          "if": {"properties": {"item_status": {"const": "not_found"}}, "required": ["item_status"]},
+          "then": {"properties": {"source_value": {"type": "null"}, "evidence_quote": {"type": "null"}, "source_location": {"properties": {"locator_type": {"const": "document_scope"}}}, "review_required": {"const": false}, "review_reasons": {"maxItems": 0}, "review_note": {"type": "null"}}}
+        },
+        {
+          "if": {"properties": {"item_status": {"const": "insufficient_evidence"}}, "required": ["item_status"]},
+          "then": {"properties": {"source_value": {"type": "string", "minLength": 1}, "evidence_quote": {"type": "string", "minLength": 1}, "review_required": {"const": true}, "review_reasons": {"contains": {"const": "evidence_insufficient"}}}}
+        },
+        {
+          "if": {"properties": {"item_status": {"const": "unverified"}}, "required": ["item_status"]},
+          "then": {"properties": {"source_value": {"type": "null"}, "evidence_quote": {"type": "null"}, "source_location": {"properties": {"locator_type": {"const": "document_scope"}}}, "review_required": {"const": true}, "review_reasons": {"contains": {"const": "incomplete_coverage"}}}}
+        },
+        {
+          "if": {"properties": {"item_status": {"const": "not_applicable"}}, "required": ["item_status"]},
+          "then": {"properties": {"source_value": {"type": "null"}, "evidence_quote": {"type": "null"}, "source_location": {"properties": {"locator_type": {"const": "document_scope"}, "location_note": {"type": "string", "minLength": 1}}}}}
+        },
+        {
+          "if": {"properties": {"review_required": {"const": true}}, "required": ["review_required"]},
+          "then": {"properties": {"review_reasons": {"minItems": 1}, "review_note": {"type": "string", "minLength": 1}}},
+          "else": {"properties": {"review_reasons": {"maxItems": 0}, "review_note": {"type": "null"}}}
+        }
+      ]
+    },
+    "normalized_status_policy": {
+      "allOf": [
+        {"if": {"properties": {"item_status": {"const": "present"}}, "required": ["item_status"]}, "then": {"properties": {"normalized_value": {"not": {"type": "null"}}}}},
+        {"if": {"properties": {"item_status": {"enum": ["not_found", "insufficient_evidence", "unverified", "not_applicable"]}}, "required": ["item_status"]}, "then": {"properties": {"normalized_value": {"type": "null"}}}}
+      ]
+    },
+    "eligibility_item": {
+      "allOf": [
+        {"$ref": "#/$defs/base_item"},
+        {"type": "object", "required": ["normalized_value"], "properties": {"item_id": {"pattern": "^EL-[0-9]{3}$"}, "normalized_value": {"anyOf": [{"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/eligibility_normalized"}, {"type": "null"}]}}},
+        {"$ref": "#/$defs/normalized_status_policy"}
+      ],
+      "unevaluatedProperties": false
+    },
+    "date_item": {
+      "allOf": [
+        {"$ref": "#/$defs/base_item"},
+        {"type": "object", "required": ["normalized_value"], "properties": {"normalized_value": {"anyOf": [{"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/date_normalized"}, {"type": "null"}]}}},
+        {"$ref": "#/$defs/normalized_status_policy"},
+        {"if": {"properties": {"normalized_value": {"type": "object", "required": ["date_type"], "properties": {"date_type": {"enum": ["ambiguous", "conflict", "time_unspecified"]}}}}, "required": ["normalized_value"]}, "then": {"properties": {"review_required": {"const": true}}}}
+      ],
+      "unevaluatedProperties": false
+    },
+    "required_document_item": {
+      "allOf": [
+        {"$ref": "#/$defs/base_item"},
+        {"type": "object", "required": ["normalized_value"], "properties": {"item_id": {"pattern": "^DOC-[0-9]{3}$"}, "normalized_value": {"anyOf": [{"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/required_document_normalized"}, {"type": "null"}]}}},
+        {"$ref": "#/$defs/normalized_status_policy"}
+      ],
+      "unevaluatedProperties": false
+    },
+    "application_method_item": {
+      "allOf": [
+        {"$ref": "#/$defs/base_item"},
+        {"type": "object", "required": ["normalized_value"], "properties": {"item_id": {"pattern": "^MET-[0-9]{3}$"}, "normalized_value": {"anyOf": [{"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/application_method_normalized"}, {"type": "null"}]}}},
+        {"$ref": "#/$defs/normalized_status_policy"}
+      ],
+      "unevaluatedProperties": false
+    },
+    "required_action_item": {
+      "allOf": [
+        {"$ref": "#/$defs/base_item"},
+        {"type": "object", "required": ["normalized_value"], "properties": {"item_id": {"pattern": "^ACT-[0-9]{3}$"}, "normalized_value": {"anyOf": [{"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/required_action_normalized"}, {"type": "null"}]}}},
+        {"$ref": "#/$defs/normalized_status_policy"}
+      ],
+      "unevaluatedProperties": false
+    },
+    "eligibility_array": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/eligibility_item"}},
+    "period_array": {"type": "array", "minItems": 1, "items": {"allOf": [{"$ref": "#/$defs/date_item"}, {"properties": {"item_id": {"pattern": "^PER-[0-9]{3}$"}}}]}},
+    "deadline_array": {"type": "array", "minItems": 1, "items": {"allOf": [{"$ref": "#/$defs/date_item"}, {"properties": {"item_id": {"pattern": "^DL-[0-9]{3}$"}}}]}},
+    "required_document_array": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/required_document_item"}},
+    "application_method_array": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/application_method_item"}},
+    "required_action_array": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/required_action_item"}}
+  }
+}

@@ -1,8 +1,8 @@
 # AI 분석 성공 결과 계약
 
-- 문서 상태: `v0.1` 확정
-- 계약 스키마: `0.1.1`
-- 결과 스키마: `1.0.0`
+- 문서 상태: `v0.2` 배포 게이트 대기
+- 계약 스키마: `0.2.0`
+- 결과 스키마: `1.1.0`
 - 상위 문서: [`ai_module_contract.md`](ai_module_contract.md)
 - JSON Schema: [`schemas/analysis_success.schema.json`](schemas/analysis_success.schema.json)
 - 예시: [`examples/analysis_success.json`](examples/analysis_success.json)
@@ -13,9 +13,11 @@
 맞는 결과를 생성했다는 뜻이다. 모든 핵심 정보를 찾았거나 사람이 검토할 필요가
 없다는 뜻은 아니다.
 
-- 원문에 정보가 없으면 해당 배열에 `not_found` 항목을 반환한다.
+- 분석 범위가 완전하고 원문에 정보가 없으면 해당 배열에 `not_found` 항목을 반환한다.
 - 관련 표현은 있지만 확정 근거가 부족하면 `insufficient_evidence`와
   `review_required=true`를 반환한다.
+- 부분 OCR로 문서 전체 존재 여부를 확인할 수 없으면 `unverified`를 반환한다.
+  이 상태는 확인되지 않은 값이나 인용을 만들지 않고 누락 범위만 보존한다.
 - 모호한 날짜, 충돌하는 날짜, 마감 시각 부재도 성공 결과 안에서 표현한다.
 - 파일 전체를 분석할 수 없거나 결과가 스키마를 만족하지 못하면 성공이 아니라
   [실패 결과 계약](failure_result_contract.md)에 따른 실패 결과를 반환한다.
@@ -29,7 +31,7 @@
 | `status` | 예 | 성공 결과에서는 항상 `success` |
 | `request_context` | 예 | 분석 작업, 실행 시도, 비동기 AI 실행의 식별 정보 |
 | `file` | 예 | 실제 감지 파일 유형과 입력 파일 식별 정보 |
-| `analysis_result` | 예 | 여섯 핵심 필드 배열 |
+| `analysis_result` | 예 | 여섯 핵심 필드 배열, 분석 범위와 검토 근거 |
 | `execution_metadata` | 예 | 분석 재현과 성능 관측에 필요한 실행 정보 |
 
 계약 스키마와 결과 스키마 버전을 분리한다. 응답 봉투에 선택 속성을 추가해도
@@ -65,7 +67,7 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 ## 4. 정답표와 결과 구조의 직접 대응
 
 `analysis_result.fields`는
-[`answer_key.schema.json`](../evaluation/schemas/answer_key.schema.json)의
+[`answer_key_v1.1.schema.json`](../evaluation/schemas/answer_key_v1.1.schema.json)의
 `fields`와 같은 구조를 사용한다. 별도 축약이나 이름 변환을 하지 않는다.
 
 | 정답표 경로 | 성공 결과 경로 | 손실 없는 전달 내용 |
@@ -95,7 +97,7 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 | 속성 | 의미 |
 |---|---|
 | `item_id` | 필드 접두어를 가진 문서 내 고유 식별자 |
-| `item_status` | `present`, `not_found`, `insufficient_evidence`, `not_applicable` |
+| `item_status` | `present`, `not_found`, `insufficient_evidence`, `unverified`, `not_applicable` |
 | `source_value` | 의미를 넓히지 않은 원문값 |
 | `normalized_value` | 필드별 구조화값; 확정할 수 없으면 `null` |
 | `evidence_quote` | 값을 직접 뒷받침하는 최소 연속 원문 |
@@ -106,16 +108,32 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 
 ### 5.1 근거가 없는 경우
 
-- `not_found`: 문서 전체를 확인했지만 정보가 없다. `source_value`,
-  `normalized_value`, `evidence_quote`는 `null`이고 위치는 `document_scope`다.
+- `not_found`: `coverage.status=complete`인 문서 전체를 확인했지만 정보가 없다.
+  `source_value`, `normalized_value`, `evidence_quote`는 `null`, 위치는
+  `document_scope`, 검토 표시는 `false`·빈 배열·`null`이다.
 - `not_applicable`: 문서 성격상 적용되지 않는다. 값과 근거는 `null`이고
   `location_note`에 적용 불가 판단을 기록한다.
 - `insufficient_evidence`: 관련 원문과 인용은 있지만 값을 확정할 수 없다.
   `normalized_value`는 `null`이며 반드시 검토 대상으로 표시한다.
+- `unverified`: 부분 분석 범위 때문에 존재 여부를 판단할 수 없다.
+  `source_value`, `normalized_value`, `evidence_quote`는 `null`, 위치는
+  `document_scope`, `review_required=true`, `incomplete_coverage` 사유를 사용한다.
 
 따라서 “근거 부재”를 빈 문자열, 빈 배열 또는 임의 추정값으로 대신하지 않는다.
 
-### 5.2 검토 필요
+### 5.2 분석 범위와 검토 근거
+
+`analysis_result.coverage`는 `complete` 또는 `partial`과 누락 범위를 기록한다.
+`partial`에서는 `not_found`를 사용하지 않으며, 이미 확인된 `present` 또는
+`insufficient_evidence` 항목은 유지한다. `review_evidence`는 검토 대상 항목마다
+정확히 하나여야 한다. 대표 근거는 항목의 인용·위치와 같아야 하고, 확인된 숫자·날짜
+충돌 근거는 모두 보존한다. `unverified`만 빈 `sources`와 비어 있지 않은
+`unavailable_ranges`를 사용한다.
+
+부분 OCR 성공 경로는 소비자 계약 합의 전에는 활성화하지 않는다. 게이트가 닫힌 경우
+부분 OCR은 성공 응답으로 억지 표현하지 않고 기존 `OCR_FAILED` 실패 계약으로 끝난다.
+
+### 5.3 검토 필요
 
 `review_required=true`이면 `review_reasons`에 하나 이상의 표준 사유를 넣고
 `review_note`를 작성한다. `false`이면 사유 배열은 비우고 설명은 `null`로 둔다.
@@ -126,7 +144,7 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 한다. `ambiguous`는 원인에 따라 `ambiguous_source`, `date_incomplete`,
 `missing_context`, `normalization_uncertain` 중 하나를 포함한다.
 
-### 5.3 날짜 특수유형
+### 5.4 날짜 특수유형
 
 날짜는 일반 날짜 외에 `ongoing`, `first_come_first_served`, `time_unspecified`,
 `ambiguous`, `conflict`, `relative_deadline`, `open_ended`를 표현할 수 있다.
@@ -137,7 +155,7 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 
 열린 기간의 알려진 경계가 연·월 정밀도라면 `YYYY` 또는 `YYYY-MM`과
 `precision=year|month`로 표현한다. 완결된 단일 날짜가 연·월까지만 주어진 경우
-결과 스키마 1.0.0은 별도 부분 날짜 유형이 없으므로 원문을 보존하고
+결과 스키마 1.1.0도 별도 부분 날짜 유형이 없으므로 원문을 보존하고
 `ambiguous`로 표시한다. 별도 유형은 다음 마이너 버전 후보로 관리한다.
 
 필드별 정규화 속성과 상태 조합의 상세 규칙은
@@ -158,7 +176,7 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 | `input_tokens` | 제공된 Gemini 호출의 입력·프롬프트 토큰 수 합계; usage가 없으면 `null` |
 | `started_at` | 해당 AI 실행 시작 시각, 오프셋을 포함한 ISO 8601 |
 | `completed_at` | 성공 결과 확정 시각, 오프셋을 포함한 ISO 8601 |
-| `total_duration_ms` | 실행 전체의 벽시계 경과시간 |
+| `total_duration_ms` | 실행 전체를 단조 시계로 측정한 경과시간 |
 | `stage_durations` | 입력 검증, 파싱, OCR, 전처리, 추론, 출력 검증별 상태와 시간 |
 
 단계 상태는 `completed` 또는 `skipped`다. 실행하지 않은 단계는
@@ -168,6 +186,11 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 단계 전환, 대기, 직렬화 등 비계측 구간과 병렬·중첩 계측이 있을 수 있으므로
 단계 합계와 전체 시간의 일치를 강제하지 않는다. 다만 개별 단계 시간은 전체
 실행시간보다 클 수 없다.
+
+현재 PDF·이미지 OCR은 파서 호출 내부에서 실행된다. 따라서 `parsing`은 파서 호출
+전체 구간, `ocr`은 그 안에서 실제 OCR을 호출한 중첩 구간을 기록한다. OCR을 실제
+수행한 양의 구간은 정수 밀리초로 올림해 0ms로 소실하지 않으며, OCR을 수행하지
+않은 경우에만 `skipped`와 0ms를 사용한다.
 
 성공은 추론까지 완료된 결과이므로 분석·모델·전처리 버전과 호출 수를 항상
 기록한다. 공급자가 usage를 반환하지 않아도 소비 가능한 결과 자체는 성공으로
@@ -207,14 +230,13 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 - `gemini_model_id`: 배포 별칭이 아니라 실행에 사용한 모델 식별자를 기록한다.
 
 설명 보완은 패치, 선택 속성 추가는 마이너, 필수 속성·상태 의미 변경은 메이저
-변경을 원칙으로 한다. `0.1.0`은 태스크 3-4의 공개·비공개 사례 검증을 거쳐
-확정한 최초 연동 협의용 버전이고, `0.1.1`은 필드 구조와 결과 스키마 `1.0.0`을
-유지하면서 처리시간 의미와 검증을 현실 계측에 맞게 완화한 패치다.
+변경을 원칙으로 한다. `0.1.1`/`1.0.0`은 동결 평가 자산과 기존 소비자를 위한
+레거시 경로로 남긴다.
 
-`0.1.1`은 기존 필드 형태를 깨지 않지만 `contract_schema_version` 상수가 바뀌므로
-전송 시 버전 합의가 필요하다. 또한 단계 합계가 전체 시간과 다른 새 결과는 합계
-일치를 강제하는 구 `0.1.0` 의미 검증기에 거부될 수 있어, 구 소비자의 forward
-compatibility는 보장하지 않는다.
+`0.2.0`/`1.1.0`은 `coverage`, `review_evidence`, `unverified`의 의미를 추가한
+새 계약이다. 외부 배포는 백엔드·프론트엔드 소비자와의 합의 뒤에만 가능하다.
+동결된 `1.0.0` 평가 라벨과 V1 재생 자산은 전용 레거시 검증 경로로 유지하며,
+새 운영 의미 규칙을 소급 적용하지 않는다.
 
 결과 스키마를 변경할 때는 정답표 스키마의 `schema_version`과 `$id`, 성공
 스키마의 외부 `$ref`, `result_schema_version` 상수와 예시 값을 함께 변경한다.

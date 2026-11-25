@@ -215,6 +215,9 @@ tempCodeRunnerFile.py
 /evaluation/documents/originals/
 /evaluation/labels/ground_truth/
 /evaluation/evidence_text/
+/evaluation/validation_baselines/
+/evaluation/labels/validation/
+/evaluation/validation_reports/
 /evaluation/examples/Y01_youth_moving_brokerage_support_answer.json
 /evaluation/scripts/build_labels.py
 

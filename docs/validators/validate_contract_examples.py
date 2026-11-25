@@ -23,6 +23,9 @@ PROMPT_EXAMPLES_PATH = (
     PROJECT_ROOT / "evaluation" / "examples" / "extraction_prompt_examples.json"
 )
 ANSWER_SCHEMA_PATH = (
+    PROJECT_ROOT / "evaluation" / "schemas" / "answer_key_v1.1.schema.json"
+)
+LEGACY_ANSWER_SCHEMA_PATH = (
     PROJECT_ROOT / "evaluation" / "schemas" / "answer_key.schema.json"
 )
 
@@ -30,6 +33,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from evaluation.validators.validation_helpers import lint_answer  # noqa: E402
+from ai.result_contract import validate_analysis_result_semantics  # noqa: E402
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -51,10 +55,17 @@ def validate_success_example(
     answer_schema_id = answer_schema.get("$id")
     if not isinstance(answer_schema_id, str):
         return ["정답표 스키마에 $id가 없습니다."]
+    legacy_schema = load_json(LEGACY_ANSWER_SCHEMA_PATH)
+    legacy_schema_id = legacy_schema.get("$id")
     registry = Registry().with_resource(
         answer_schema_id,
         Resource.from_contents(answer_schema),
     )
+    if isinstance(legacy_schema_id, str) and legacy_schema_id != answer_schema_id:
+        registry = registry.with_resource(
+            legacy_schema_id,
+            Resource.from_contents(legacy_schema),
+        )
     validator = Draft202012Validator(
         schema,
         registry=registry,
@@ -73,7 +84,10 @@ def validate_success_example(
 
     fields = example.get("analysis_result", {}).get("fields")
     if not schema_errors and isinstance(fields, dict):
-        errors.extend(lint_answer({"fields": fields}))
+        errors.extend(lint_answer({"fields": fields}, enforce_current_contract=True))
+        errors.extend(
+            validate_analysis_result_semantics(example.get("analysis_result", {}))
+        )
 
     metadata = example.get("execution_metadata")
     if isinstance(metadata, dict):
@@ -289,14 +303,65 @@ def validate_prompt_envelopes(
     schema: dict[str, Any],
     answer_schema: dict[str, Any],
 ) -> int:
-    """수작업 예상 응답을 합성 성공 봉투에 넣어 계약 연결을 검증한다."""
+    """수작업 예상 응답을 현재 성공 봉투로 투영해 계약 연결을 검증한다."""
+
+    def review_evidence_for(fields: dict[str, Any]) -> list[dict[str, Any]]:
+        all_items = [
+            item for items in fields.values() if isinstance(items, list)
+            for item in items if isinstance(item, dict)
+        ]
+        records = []
+        for item in all_items:
+            if item.get("review_required") is not True:
+                continue
+            quote = item.get("evidence_quote")
+            location = item.get("source_location")
+            if not isinstance(quote, str) or not isinstance(location, dict):
+                continue
+            sources = [{
+                "role": "primary",
+                "source_value": item.get("source_value"),
+                "evidence_quote": quote,
+                "source_location": copy.deepcopy(location),
+            }]
+            if "conflicting_source" in item.get("review_reasons", []):
+                counterpart = next(
+                    (
+                        other for other in all_items
+                        if other is not item
+                        and "conflicting_source" in other.get("review_reasons", [])
+                        and isinstance(other.get("evidence_quote"), str)
+                        and isinstance(other.get("source_location"), dict)
+                        and other["evidence_quote"] != quote
+                    ),
+                    None,
+                )
+                if counterpart is not None:
+                    sources.append({
+                        "role": "conflicting",
+                        "source_value": counterpart.get("source_value"),
+                        "evidence_quote": counterpart["evidence_quote"],
+                        "source_location": copy.deepcopy(counterpart["source_location"]),
+                    })
+            records.append({
+                "item_id": item["item_id"],
+                "sources": sources,
+                "unavailable_ranges": [],
+            })
+        return records
+
     fixture = load_json(PROMPT_EXAMPLES_PATH)
     count = 0
     for case in fixture["examples"]:
         for asynchronous in (False, True):
             envelope = copy.deepcopy(example)
-            envelope["result_schema_version"] = fixture["result_schema_version"]
-            envelope["analysis_result"] = copy.deepcopy(case["expected_response"])
+            envelope["result_schema_version"] = "1.1.0"
+            fields = copy.deepcopy(case["expected_response"]["fields"])
+            envelope["analysis_result"] = {
+                "fields": fields,
+                "coverage": {"status": "complete", "issues": []},
+                "review_evidence": review_evidence_for(fields),
+            }
             envelope["request_context"]["ai_execution_id"] = (
                 f"synthetic-{case['example_id']}" if asynchronous else None
             )

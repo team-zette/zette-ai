@@ -21,8 +21,9 @@ if str(DOCS_VALIDATORS_DIR) not in sys.path:
     sys.path.insert(0, str(DOCS_VALIDATORS_DIR))
 
 from docs.validators.validate_contract_examples import (  # noqa: E402
-    validate_success_example,
+    validate_execution_metadata,
 )
+from evaluation.validators.validation_helpers import lint_answer  # noqa: E402
 from evaluation.pipeline_comparison import (  # noqa: E402
     ExtractionMode,
     build_hybrid_success_validation_case,
@@ -73,7 +74,7 @@ def validate_fixture(
     success_schema: dict[str, Any],
     answer_schema: dict[str, Any],
 ) -> list[str]:
-    """공통 비교 계약과 C 성공 계약을 서로 분리해 검사한다."""
+    """공통 비교 계약과 동결된 V1 재생 봉투를 서로 분리해 검사한다."""
     errors = format_schema_errors(list(validator.iter_errors(fixture)))
     if errors:
         return errors
@@ -85,13 +86,30 @@ def validate_fixture(
     if success_case["measurement_status"] != "not_measured":
         errors.append("C 성공 계약 검증 케이스는 not_measured여야 함")
         return errors
-    errors.extend(
-        validate_success_example(
-            success_case["success_envelope"],
-            success_schema,
-            answer_schema,
+    # V1/V2 비교의 입력은 1.0.0 동결 재생 자산이다. 현재 1.1.0 운영
+    # 성공 계약으로 억지 변환하지 않고, 당시의 fields 계약만 보존 검증한다.
+    envelope = success_case["success_envelope"]
+    if envelope.get("contract_schema_version") != "0.1.1":
+        errors.append("동결 V1 봉투의 contract_schema_version이 변경됨")
+    if envelope.get("result_schema_version") != "1.0.0":
+        errors.append("동결 V1 봉투의 result_schema_version이 변경됨")
+    fields = envelope.get("analysis_result", {}).get("fields")
+    if not isinstance(fields, dict):
+        errors.append("동결 V1 봉투에 fields가 없음")
+    else:
+        legacy_fields_schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": answer_schema["properties"]["fields"]["required"],
+            "properties": answer_schema["properties"]["fields"]["properties"],
+            "$defs": answer_schema["$defs"],
+        }
+        legacy_validator = Draft202012Validator(
+            legacy_fields_schema, format_checker=FormatChecker()
         )
-    )
+        errors.extend(format_schema_errors(list(legacy_validator.iter_errors(fields))))
+        errors.extend(lint_answer({"fields": fields}))
+    errors.extend(validate_execution_metadata(envelope.get("execution_metadata", {})))
     return errors
 
 

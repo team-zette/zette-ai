@@ -21,7 +21,7 @@ def test_analysis_version_is_centralized_for_runtime_and_generated_fixture():
     source = _load(ROOT / "evaluation/examples/extraction_prompt_examples.json")
     generated = build_fixture(source["examples"][0], source)
 
-    assert ANALYSIS_VERSION == "0.2.0-dev.1"
+    assert ANALYSIS_VERSION == "0.3.0-dev.1"
     assert DEFAULT_VERSIONS["analysis_version"] == ANALYSIS_VERSION
     assert generated["versions"]["analysis_version"] == ANALYSIS_VERSION
 
@@ -36,7 +36,7 @@ def test_persisted_fixtures_and_contract_examples_use_current_analysis_version()
     assert {
         fixture["versions"]["analysis_version"]
         for fixture in comparison["fixtures"]
-    } == {ANALYSIS_VERSION}
+    } == {"0.2.0-dev.1"}
     assert {
         _load(path)["execution_metadata"]["analysis_version"]
         for path in examples

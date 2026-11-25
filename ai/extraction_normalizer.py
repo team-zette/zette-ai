@@ -739,6 +739,41 @@ def _document_scope() -> dict:
     }
 
 
+def _coverage_is_partial(document_input: dict) -> bool:
+    coverage = document_input.get("coverage")
+    return isinstance(coverage, dict) and coverage.get("status") == "partial"
+
+
+def _warnings_for_paragraph(document_input: dict, index: int) -> list[dict]:
+    """해당 원문 문단에 실제로 연결된 OCR 경고만 반환한다."""
+    coverage = document_input.get("coverage")
+    warnings = coverage.get("warning_links", []) if isinstance(coverage, dict) else []
+    if not isinstance(warnings, list):
+        return []
+    return [
+        warning
+        for warning in warnings
+        if isinstance(warning, dict)
+        and index in warning.get("paragraph_indices", [])
+        and warning.get("link_status") == "linked"
+    ]
+
+
+def _unverified_item(prefix: str, note: str) -> dict:
+    """불완전한 분석 범위에서는 부재를 주장하지 않는 빈 항목을 만든다."""
+    return {
+        "item_id": f"{prefix}-001",
+        "item_status": "unverified",
+        "source_value": None,
+        "normalized_value": None,
+        "evidence_quote": None,
+        "source_location": _document_scope(),
+        "review_required": True,
+        "review_reasons": ["incomplete_coverage"],
+        "review_note": note,
+    }
+
+
 # =========================================================
 # 9. 마감일과 실행사항 연결
 # =========================================================
@@ -1598,8 +1633,15 @@ def normalize_extraction(
                 reason="INVALID_STRUCTURE",
             )
 
-        # 빈 배열은 not_found로 변환한다.
+        # 빈 배열은 완전한 분석 범위에서만 not_found로 변환한다.
+        # 부분 OCR 실패가 있으면 정보 부재를 주장할 수 없으므로 unverified를 쓴다.
         if not raw_items:
+            if _coverage_is_partial(document_input):
+                output["fields"][field] = [_unverified_item(
+                    prefix,
+                    "OCR 범위가 불완전하여 해당 정보의 존재 여부를 확인할 수 없습니다.",
+                )]
+                continue
             output["fields"][field] = [{
                 "item_id": f"{prefix}-001",
                 "item_status": "not_found",
@@ -1607,12 +1649,9 @@ def normalize_extraction(
                 "normalized_value": None,
                 "evidence_quote": None,
                 "source_location": _document_scope(),
-                "review_required": True,
-                "review_reasons": ["missing_context"],
-                "review_note": (
-                    "문서에서 해당 정보가 확인되지 않아 "
-                    "검토가 필요합니다."
-                ),
+                "review_required": False,
+                "review_reasons": [],
+                "review_note": None,
             }]
             continue
 
@@ -1788,6 +1827,41 @@ def normalize_extraction(
                 for reason in reasons
             ]
 
+            warning_notes = []
+            linked_warnings = _warnings_for_paragraph(document_input, index)
+            warning_types = {warning.get("warning_type") for warning in linked_warnings}
+            if "NUMERIC_CONFLICT" in warning_types:
+                numeric_warnings = [
+                    warning
+                    for warning in linked_warnings
+                    if warning.get("warning_type") == "NUMERIC_CONFLICT"
+                ]
+                conflict_is_verifiable = all(
+                    warning.get("verified_source_count", 0) >= 2
+                    for warning in numeric_warnings
+                )
+                if conflict_is_verifiable:
+                    if "conflicting_source" not in reasons:
+                        reasons.append("conflicting_source")
+                elif status == "present":
+                    # 두 상충 후보를 모두 원문 위치로 복원할 수 없으면 어느 값을
+                    # 우선할지 추측하지 않는다. 관련 인용은 보존하되 값은 확정하지
+                    # 않는 기존 insufficient_evidence 계약으로 낮춘다.
+                    status = "insufficient_evidence"
+                    raw = deepcopy(raw)
+                    raw["normalized_value"] = None
+                warning_notes.append(
+                    "같은 원문 범위의 native/OCR 숫자 경고가 있어 값의 근거를 재확인해야 합니다."
+                    if conflict_is_verifiable
+                    else "숫자 충돌 경고의 양쪽 근거를 원문 위치로 확인할 수 없어 값을 확정하지 않았습니다."
+                )
+            if "PARTIAL_OCR_FAILURE" in warning_types:
+                if "incomplete_coverage" not in reasons:
+                    reasons.append("incomplete_coverage")
+                warning_notes.append(
+                    "같은 원문 범위의 OCR이 일부 실패하여 확인 가능한 근거만 유지했습니다."
+                )
+
             if (
                 status == "insufficient_evidence"
                 and "evidence_insufficient" not in reasons
@@ -1829,6 +1903,14 @@ def normalize_extraction(
                     f"{note.strip()} {extra}"
                     if isinstance(note, str) and note.strip()
                     else extra
+                )
+
+            if warning_notes:
+                warning_note = " ".join(warning_notes)
+                note = (
+                    f"{note.strip()} {warning_note}"
+                    if isinstance(note, str) and note.strip()
+                    else warning_note
                 )
 
             if review_required:

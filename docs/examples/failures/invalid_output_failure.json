@@ -1,6 +1,6 @@
 {
-  "contract_schema_version": "0.1.1",
-  "result_schema_version": "1.0.0",
+  "contract_schema_version": "0.2.0",
+  "result_schema_version": "1.1.0",
   "status": "failure",
   "request_context": {
     "analysis_job_id": "job_failure_output_001",
@@ -23,7 +23,7 @@
     "failed_stage": "output_validation"
   },
   "execution_metadata": {
-    "analysis_version": "0.2.0-dev.1",
+    "analysis_version": "0.3.0-dev.1",
     "gemini_model_id": "models/gemini-example",
     "preprocessing_version": "0.1.0-dev.1",
     "inference_call_count": 1,

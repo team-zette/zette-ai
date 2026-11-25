@@ -15,6 +15,7 @@ from extraction import (
     PreprocessingMode,
     SourceRestorationError,
     adapt_extraction_input,
+    collect_verified_review_sources,
     map_input_failure,
     restore_extraction_sources,
 )
@@ -22,6 +23,7 @@ from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_errors import OutputValidationError
 from ai.extraction_errors import ExtractionInputError
 from ai.extraction_validator import validate_date_candidates, validate_grounding
+from ai.result_contract import build_review_evidence, validate_analysis_result_semantics
 from ai.schedule_context import grounded_date_sources
 from ai import gemini_extractor
 from preprocessing import build_common_document
@@ -528,7 +530,10 @@ def test_ocr_warnings_are_only_linked_or_unlinked_internal_trace():
     result = adapt_extraction_input(
         build_common_document(parsed),
         document_id="run/ocr-warning",
-        config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+        config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+            partial_coverage_contract_enabled=True,
+        ),
     )
 
     warnings = result.trace["ocr_warnings"]
@@ -539,11 +544,128 @@ def test_ocr_warnings_are_only_linked_or_unlinked_internal_trace():
     assert "ocr_warnings" not in result.document_input
 
 
+def test_partial_ocr_is_fail_closed_until_coverage_contract_is_enabled():
+    parsed = {
+        "status": "success",
+        "file_type": "pdf",
+        "pages": [{
+            "page": 1,
+            "coordinate_system": {
+                "width": 600, "height": 800, "unit": "point",
+                "space": "unrotated_page",
+            },
+            "blocks": [{
+                "text": "기존 텍스트", "bbox": [40, 40, 180, 60], "source": "native",
+            }],
+            "ocr_warnings": [{"type": "PARTIAL_OCR_FAILURE"}],
+        }],
+    }
+    document = build_common_document(parsed)
+    failed = adapt_extraction_input(
+        document,
+        document_id="run/partial-gate-default",
+        config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+    )
+    assert failed.status == "failure"
+    assert failed.failure == map_input_failure(InputFailureKind.OCR)
+    assert failed.trace["incompleteness_reasons"] == ["partial_ocr_contract_not_enabled"]
+
+    enabled = adapt_extraction_input(
+        document,
+        document_id="run/partial-gate-enabled",
+        config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+            partial_coverage_contract_enabled=True,
+        ),
+    )
+    assert enabled.status == "ready"
+    assert enabled.document_input["coverage"]["status"] == "partial"
+    assert enabled.trace["not_found_allowed"] is False
+
+    normalized = normalize_extraction(
+        {"fields": {field: [] for field in FIELDS}},
+        enabled.document_input,
+    )
+    validate_grounding(normalized, enabled.document_input)
+    restored = restore_extraction_sources(normalized, enabled)
+    item = restored["fields"]["eligibility_conditions"][0]
+    assert item["item_status"] == "unverified"
+    assert item["evidence_quote"] is None
+
+
+def test_numeric_conflict_preserves_two_restorable_sources_without_preference():
+    parsed = {
+        "status": "success",
+        "file_type": "pdf",
+        "pages": [{
+            "page": 1,
+            "coordinate_system": {
+                "width": 600, "height": 800, "unit": "point",
+                "space": "unrotated_page",
+            },
+            "blocks": [
+                {"text": "연령은 19세 이상", "bbox": [40, 40, 180, 60], "source": "native"},
+                {"text": "연령은 18세 이상", "bbox": [40, 80, 180, 100], "source": "ocr"},
+            ],
+            "ocr_warnings": [{
+                "type": "NUMERIC_CONFLICT",
+                "source_refs": ["pages[0].blocks[0]", "pages[0].blocks[1]"],
+                "native_text": "연령은 19세 이상",
+                "ocr_text": "연령은 18세 이상",
+            }],
+        }],
+    }
+    adapted = adapt_extraction_input(
+        build_common_document(parsed),
+        document_id="run/numeric-conflict",
+        config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+    )
+    assert adapted.trace["ocr_warnings"][0]["verified_source_count"] == 2
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["eligibility_conditions"] = [{
+        "item_status": "present", "paragraph_index": 0,
+        "source_value": "19세 이상", "evidence_quote": "연령은 19세 이상",
+        "normalized_value": {
+            "subject": "신청자", "attribute": "연령", "comparator": "at_least",
+            "value": "19", "unit": "세", "condition": None, "exceptions": [],
+        },
+        "review_reasons": [], "review_note": None,
+    }]
+    restored = restore_extraction_sources(
+        normalize_extraction(intermediate, adapted.document_input), adapted,
+    )
+    item = restored["fields"]["eligibility_conditions"][0]
+    assert item["item_status"] == "present"
+    assert "conflicting_source" in item["review_reasons"]
+    review_sources = collect_verified_review_sources(restored, adapted)
+    sources = review_sources[item["item_id"]]
+    assert {source["evidence_quote"] for source in sources} == {"연령은 18세 이상"}
+    coverage = {
+        key: deepcopy(value)
+        for key, value in adapted.document_input["coverage"].items()
+        if key != "warning_links"
+    }
+    review_evidence = build_review_evidence(
+        restored["fields"], coverage, review_sources=review_sources,
+    )
+    assert not validate_analysis_result_semantics({
+        "fields": restored["fields"],
+        "coverage": coverage,
+        "review_evidence": review_evidence,
+    })
+
+
 @pytest.mark.parametrize(
     ("upstream", "category", "code", "stage"),
     [
         ({"status": "failure", "error": {"code": "PARSING_FAILED"}}, "parsing", "PARSING_FAILED", "parsing"),
         ({"status": "failure", "error": {"code": "OCR_FAILED"}}, "ocr", "OCR_FAILED", "ocr"),
+        (
+            {"status": "failure", "error": {"code": "EXECUTION_TIMEOUT"}},
+            "timeout",
+            "EXECUTION_TIMEOUT",
+            "preprocessing",
+        ),
         (
             {"status": "failure", "error": {"code": "FILE_NOT_FOUND"}},
             "input_validation",

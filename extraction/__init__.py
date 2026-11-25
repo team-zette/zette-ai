@@ -7,6 +7,7 @@ from extraction.input_adapter import (
     PreprocessingMode,
     SourceRestorationError,
     adapt_extraction_input,
+    collect_verified_review_sources,
     map_input_failure,
     restore_extraction_sources,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "PreprocessingMode",
     "SourceRestorationError",
     "adapt_extraction_input",
+    "collect_verified_review_sources",
     "map_input_failure",
     "restore_extraction_sources",
 ]

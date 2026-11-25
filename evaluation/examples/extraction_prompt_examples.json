@@ -776,11 +776,9 @@
                 "locator_text": null,
                 "location_note": "제공된 합성 문서 전체 확인"
               },
-              "review_required": true,
-              "review_reasons": [
-                "missing_context"
-              ],
-              "review_note": "문서 전체에 기간 정보가 없습니다. 추가 확인이 필요합니다."
+              "review_required": false,
+              "review_reasons": [],
+              "review_note": null
             }
           ],
           "final_deadlines": [
@@ -1107,11 +1105,9 @@
                 "locator_text": null,
                 "location_note": "제공된 합성 문서 전체 확인"
               },
-              "review_required": true,
-              "review_reasons": [
-                "missing_context"
-              ],
-              "review_note": "문서 전체에 신청 자격 정보가 없습니다. 추가 확인이 필요합니다."
+              "review_required": false,
+              "review_reasons": [],
+              "review_note": null
             }
           ],
           "periods": [
@@ -1132,11 +1128,9 @@
                 "locator_text": null,
                 "location_note": "제공된 합성 문서 전체 확인"
               },
-              "review_required": true,
-              "review_reasons": [
-                "missing_context"
-              ],
-              "review_note": "문서 전체에 기간 정보가 없습니다. 추가 확인이 필요합니다."
+              "review_required": false,
+              "review_reasons": [],
+              "review_note": null
             }
           ],
           "final_deadlines": [
@@ -1208,11 +1202,9 @@
                 "locator_text": null,
                 "location_note": "제공된 합성 문서 전체 확인"
               },
-              "review_required": true,
-              "review_reasons": [
-                "missing_context"
-              ],
-              "review_note": "문서 전체에 신청 방법 정보가 없습니다. 추가 확인이 필요합니다."
+              "review_required": false,
+              "review_reasons": [],
+              "review_note": null
             }
           ],
           "required_actions": [

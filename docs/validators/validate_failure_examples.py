@@ -17,7 +17,7 @@ from execution_metadata_helpers import validate_stage_duration_bounds
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = PROJECT_ROOT / "docs" / "schemas" / "analysis_failure.schema.json"
 ANSWER_SCHEMA_PATH = (
-    PROJECT_ROOT / "evaluation" / "schemas" / "answer_key.schema.json"
+    PROJECT_ROOT / "evaluation" / "schemas" / "answer_key_v1.1.schema.json"
 )
 EXAMPLE_DIR = PROJECT_ROOT / "docs" / "examples" / "failures"
 EXAMPLE_PATHS = sorted(EXAMPLE_DIR.glob("*.json"))

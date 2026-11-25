@@ -1,8 +1,8 @@
 # AI 분석 실패·오류·예외 계약
 
-- 문서 상태: `v0.1` 확정
-- 계약 스키마: `0.1.1`
-- 결과 스키마: `1.0.0`
+- 문서 상태: `v0.2` 배포 게이트 대기
+- 계약 스키마: `0.2.0`
+- 결과 스키마: `1.1.0`
 - 상위 문서: [`ai_module_contract.md`](ai_module_contract.md)
 - JSON Schema: [`schemas/analysis_failure.schema.json`](schemas/analysis_failure.schema.json)
 - 예시 디렉터리: [`examples/failures/`](examples/failures/)
@@ -17,6 +17,10 @@
 AI 모듈은 동일 실행에서 성공 결과와 실패 결과를 함께 반환하지 않는다. 부분
 추출값은 이번 실패 계약에 포함하지 않으며 저장·노출 정책은 AI·백엔드 연동 협의의 미결
 항목으로 유지한다.
+
+`coverage`와 `unverified`를 소비하는 새 성공 계약이 외부 합의를 통과하기 전에는,
+부분 OCR 실패를 성공 결과의 `not_found`로 바꾸지 않는다. 해당 실행은 `OCR_FAILED`로
+fail-closed 처리하며 실패 봉투에 부분 fields를 섞지 않는다.
 
 ## 2. 공통 실패 구조
 
@@ -151,6 +155,11 @@ PDF에 텍스트 계층이 없어도 이미지 페이지가 있으면 실패가 
 실패 이전 단계는 `completed` 또는 분기상 `skipped`, 실패 이후 단계는
 `not_started`여야 한다. 추론 단계가 `completed`·`failed`이면 호출 시도 수가
 1 이상이어야 하고, `not_started`·`skipped`이면 호출 시도 수는 `0`이어야 한다.
+
+PDF·이미지 OCR은 파서 호출 내부에서 수행되므로 OCR 실패에서는 파서 호출의
+확인 가능한 중첩 구간을 `parsing=completed`, `ocr=failed`로 투영할 수 있다.
+부분 OCR 경고로 fail-closed를 결정하면 `ocr=failed`에서 실행을 끝내고
+`preprocessing` 이후 단계는 `not_started`로 둔다.
 
 호출 요청이 공급자에 거부되거나 네트워크·공급자 시간초과가 발생하면 호출
 시도 수는 1 이상이어도 usage가 없을 수 있다. 이때 `usage_status=not_available`,
