@@ -116,14 +116,23 @@ def test_execution_returns_failure_envelope_without_partial_fields(monkeypatch):
     assert "analysis_result" not in result
 
 
-def test_execution_records_started_inference_attempt_on_failure(monkeypatch):
+def test_execution_preserves_actual_inference_attempt_metadata_on_failure(monkeypatch):
     monkeypatch.setattr(analysis_execution, "parse_document", lambda *_args, **_kwargs: _parsed_success())
+
+    def fail_after_call(*_args, **_kwargs):
+        error = InferenceError("synthetic network", reason="NETWORK_ERROR", retryable=True)
+        error.inference_metadata = {
+            "attempts": 3,
+            "model": "models/test",
+            "usage": {"input_tokens": 17},
+            "usage_status": "partial",
+        }
+        raise error
+
     monkeypatch.setattr(
         analysis_execution,
         "extract_information_with_metadata",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            InferenceError("synthetic network", reason="NETWORK_ERROR", retryable=True)
-        ),
+        fail_after_call,
     )
     result = analysis_execution.execute_document_analysis(
         file_path="backend-owned-notice.hwp",
@@ -135,8 +144,10 @@ def test_execution_records_started_inference_attempt_on_failure(monkeypatch):
     )
     assert result["status"] == "failure"
     assert result["error"]["failed_stage"] == "inference"
-    assert result["execution_metadata"]["inference_call_count"] == 1
-    assert result["execution_metadata"]["gemini_model_id"]
+    assert result["execution_metadata"]["inference_call_count"] == 3
+    assert result["execution_metadata"]["gemini_model_id"] == "models/test"
+    assert result["execution_metadata"]["usage_status"] == "partial"
+    assert result["execution_metadata"]["input_tokens"] == 17
 
 
 def test_execution_stops_before_parser_when_deadline_is_expired(monkeypatch):

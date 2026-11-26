@@ -886,6 +886,72 @@ def test_document_scope_is_accepted_with_adapter_input_index():
     assert item["review_reasons"] == ["other"]
 
 
+def test_restore_repeated_source_value_uses_unique_occurrence_in_verified_quote():
+    adapted = adapt_extraction_input(
+        hwp_document("3월 15일까지 제출 / 3월 15일 이후 접수 불가"),
+        document_id="run/repeated-source-value",
+        config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+    )
+    paragraph = adapted.document_input["paragraphs"][0]
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["eligibility_conditions"] = [{
+        "item_status": "present",
+        "evidence_quote": "3월 15일까지 제출",
+        "source_value": "3월 15일까지",
+        "source_location": paragraph["source_location"],
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    restored = restore_extraction_sources(result, adapted)
+    item = restored["fields"]["eligibility_conditions"][0]
+    assert item["source_value"] == "3월 15일까지"
+    assert item["evidence_quote"] == "3월 15일까지 제출"
+    assert item["source_location"] == paragraph["source_location"]
+
+
+def test_restore_rejects_duplicate_value_inside_verified_quote():
+    adapted = adapt_extraction_input(
+        hwp_document("3월 15일과 3월 15일을 모두 확인하세요"),
+        document_id="run/ambiguous-source-value",
+        config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+    )
+    paragraph = adapted.document_input["paragraphs"][0]
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["eligibility_conditions"] = [{
+        "item_status": "present",
+        "evidence_quote": paragraph["text"],
+        "source_value": "3월 15일",
+        "source_location": paragraph["source_location"],
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    with pytest.raises(SourceRestorationError):
+        restore_extraction_sources(result, adapted)
+
+
+def test_restore_rejects_duplicate_quote_with_ambiguous_original_position():
+    adapted = adapt_extraction_input(
+        hwp_document("중복 인용. 중복 인용."),
+        document_id="run/ambiguous-quote-position",
+        config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+    )
+    paragraph = adapted.document_input["paragraphs"][0]
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["eligibility_conditions"] = [{
+        "item_status": "present",
+        "evidence_quote": "중복 인용.",
+        "source_value": "인용",
+        "source_location": paragraph["source_location"],
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    with pytest.raises(SourceRestorationError):
+        restore_extraction_sources(result, adapted)
+
+
 @pytest.mark.parametrize(
     "config",
     [

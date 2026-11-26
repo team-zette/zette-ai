@@ -1,5 +1,6 @@
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -141,6 +142,74 @@ class TestNonObjectResponse(unittest.TestCase):
     def test_scalar_response(self):
         self.assert_rejected('"승인 완료"')
         print("PASS: 문자열 응답 → OUTPUT_VALIDATION_FAILED")
+
+    def test_validation_failure_preserves_retry_count_and_partial_usage(self):
+        response = SimpleNamespace(
+            text="[]",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=12,
+                candidates_token_count=2,
+                thoughts_token_count=0,
+                total_token_count=14,
+            ),
+        )
+        client = MagicMock()
+        client.models.generate_content.side_effect = [
+            errors.ServerError(
+                code=503,
+                response_json={"error": {"message": "Service unavailable"}},
+            ),
+            response,
+        ]
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}),
+            patch.object(extractor.genai, "Client", return_value=client),
+            patch.object(extractor.time, "sleep"),
+            patch.object(extractor, "save_debug_response"),
+        ):
+            with self.assertRaises(OutputValidationError) as context:
+                extractor.extract_information_with_metadata(
+                    {"paragraphs": [{"paragraph_index": 0, "text": "synthetic"}]},
+                    "synthetic",
+                )
+
+        self.assertEqual(client.models.generate_content.call_count, 2)
+        self.assertEqual(context.exception.inference_metadata["attempts"], 2)
+        self.assertEqual(context.exception.inference_metadata["usage_status"], "partial")
+        self.assertEqual(context.exception.inference_metadata["usage"]["input_tokens"], 12)
+        self.assertNotIn("[]", str(context.exception))
+
+    def test_validation_failure_with_missing_usage_keeps_tokens_unknown(self):
+        response = SimpleNamespace(
+            text="[]",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=None,
+                candidates_token_count=2,
+                thoughts_token_count=0,
+                total_token_count=2,
+            ),
+        )
+        client = MagicMock()
+        client.models.generate_content.return_value = response
+        with (
+            patch.dict(os.environ, {
+                "GEMINI_API_KEY": "test-key",
+                "GEMINI_PRICE_INPUT_PER_M": "1.0",
+                "GEMINI_PRICE_OUTPUT_PER_M": "1.0",
+            }),
+            patch.object(extractor.genai, "Client", return_value=client),
+            patch.object(extractor, "save_debug_response"),
+        ):
+            with self.assertRaises(OutputValidationError) as context:
+                extractor.extract_information_with_metadata(
+                    {"paragraphs": [{"paragraph_index": 0, "text": "synthetic"}]},
+                    "synthetic",
+                )
+
+        metadata = context.exception.inference_metadata
+        self.assertEqual(metadata["attempts"], 1)
+        self.assertEqual(metadata["usage_status"], "not_available")
+        self.assertNotIn("input_tokens", metadata["usage"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -984,6 +984,35 @@ def _restore_text(
     return recoveries[0]
 
 
+def _restore_value_in_quote(
+    adapted: ExtractionInputAdapterResult,
+    source_location: dict[str, Any],
+    quote: str,
+    value: str,
+) -> dict[str, Any]:
+    """검증된 인용 범위 안에서 유일한 값만 원문 위치로 복원한다."""
+    candidates: list[dict[str, Any]] = []
+    for index, paragraph in enumerate(adapted.document_input["paragraphs"]):
+        if paragraph.get("source_location") != source_location:
+            continue
+        text = paragraph["text"]
+        quote_starts = [m for m in range(len(text)) if text.startswith(quote, m)]
+        for quote_start in quote_starts:
+            value_starts = [m for m in range(len(quote)) if quote.startswith(value, m)]
+            if len(value_starts) != 1:
+                continue
+            start = quote_start + value_starts[0]
+            recovered = _recover_input_selection(adapted, index, start, start + len(value))
+            if recovered["source_location"] == source_location:
+                candidates.append(recovered)
+    if not candidates:
+        raise SourceRestorationError("근거 인용 안에서 값을 하나의 원문 위치로 확정할 수 없습니다.")
+    first = candidates[0]
+    if any(candidate != first for candidate in candidates[1:]):
+        raise SourceRestorationError("근거 인용 안에서 값의 원문 위치가 모호합니다.")
+    return first
+
+
 def restore_extraction_sources(
     result: dict[str, Any],
     adapted: ExtractionInputAdapterResult,
@@ -1016,7 +1045,9 @@ def restore_extraction_sources(
 
             source_value = item.get("source_value")
             if isinstance(source_value, str) and source_value:
-                value_recovery = _restore_text(adapted, location, source_value)
+                value_recovery = _restore_value_in_quote(
+                    adapted, evidence["source_location"], quote, source_value
+                )
                 item["source_value"] = value_recovery["evidence_quote"]
 
             review = _merge_review(item, evidence)

@@ -166,13 +166,16 @@ def _metadata(
     usage = usage if isinstance(usage, Mapping) else {}
     attempts = inference_metadata.get("attempts", 0)
     model = inference_metadata.get("model")
-    input_tokens = usage.get("input_tokens") if isinstance(usage.get("input_tokens"), int) else None
+    input_tokens = usage.get("input_tokens") if type(usage.get("input_tokens")) is int else None
+    usage_status = inference_metadata.get("usage_status")
+    if usage_status not in {"complete", "partial", "not_available"}:
+        usage_status = "complete" if input_tokens is not None else "not_available"
     data: dict[str, Any] = {
         "analysis_version": ANALYSIS_VERSION,
         "gemini_model_id": model if isinstance(model, str) else None,
         "preprocessing_version": "0.1.0",
         "inference_call_count": attempts if isinstance(attempts, int) else 0,
-        "usage_status": "complete" if input_tokens is not None else "not_available",
+        "usage_status": usage_status,
         "input_tokens": input_tokens,
         "started_at": _iso(started_at),
         "total_duration_ms": _duration_ms(started_monotonic),
@@ -406,17 +409,12 @@ def execute_document_analysis(
             # 모델 호출 전에 발견된 서비스 설정 오류는 추론 시도로 세지 않는다.
             failed_stage = "preprocessing"
         stages[failed_stage] = {"status": "failed", "duration_ms": _duration_ms(stage_start)}
-        if (
-            failed_stage == "inference"
-            and inference_call_started
-            and not isinstance(exc, ExtractionConfigError)
-        ):
-            # extract_information_with_metadata는 예외 경로에 부분 메타데이터를
-            # 반환하지 않는다. 호출을 시작한 사실과 선택 모델은 봉투에 보존한다.
-            inference_metadata = {
-                "attempts": 1,
-                "model": model_id or MODEL,
-            }
+        error_metadata = getattr(exc, "inference_metadata", None)
+        if isinstance(error_metadata, Mapping):
+            inference_metadata = error_metadata
+        elif failed_stage == "inference" and inference_call_started and not isinstance(exc, ExtractionConfigError):
+            # 실제 호출 수를 확인할 수 없는 예외는 호출 수를 추정하지 않는다.
+            inference_metadata = {"attempts": 0, "model": None}
         return _failure_envelope(
             request_context=request_context,
             file_metadata=file_metadata,

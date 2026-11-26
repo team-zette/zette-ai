@@ -364,9 +364,7 @@ def build_usage_summary(response, elapsed):
     usage = getattr(response, "usage_metadata", None)
 
     if usage is not None:
-        summary["input_tokens"] = (
-            usage.prompt_token_count or 0
-        )
+        summary["input_tokens"] = usage.prompt_token_count
         summary["output_tokens"] = (
             usage.candidates_token_count or 0
         )
@@ -378,7 +376,7 @@ def build_usage_summary(response, elapsed):
         price_in = os.getenv("GEMINI_PRICE_INPUT_PER_M")
         price_out = os.getenv("GEMINI_PRICE_OUTPUT_PER_M")
 
-        if price_in and price_out:
+        if price_in and price_out and summary["input_tokens"] is not None:
             billed_output = (
                 summary["output_tokens"]
                 + summary["thinking_tokens"]
@@ -427,7 +425,6 @@ def print_usage(response, elapsed):
         )
 
     print("======================================\n")
-
     return summary
 
 
@@ -1053,12 +1050,36 @@ def extract_information_with_metadata(
         ensure_ascii=False,
     )
 
+    api_calls = 0
+    observed_input_tokens = []
+
+    def preserve_attempt_metadata(exc, selected_model=None):
+        known = len(observed_input_tokens)
+        exc.inference_metadata = {
+            "model": selected_model or model_id or MODEL if api_calls else None,
+            "attempts": api_calls,
+            "usage": {"input_tokens": sum(observed_input_tokens)} if known else {},
+            "usage_status": (
+                "complete" if known == api_calls and api_calls
+                else "partial" if known else "not_available"
+            ),
+        }
+        return exc
+
     for attempt in range(MAX_ATTEMPTS):
-        timeout_sec = _call_timeout_sec(
-            deadline,
-            return_margin_sec=effective_return_margin_sec,
-        )
-        client = _make_client(api_key, timeout_sec)
+        try:
+            timeout_sec = _call_timeout_sec(
+                deadline,
+                return_margin_sec=effective_return_margin_sec,
+            )
+        except Exception as exc:
+            preserve_attempt_metadata(exc)
+            raise
+        try:
+            client = _make_client(api_key, timeout_sec)
+        except Exception as exc:
+            preserve_attempt_metadata(exc)
+            raise
 
         start = time.perf_counter()
 
@@ -1069,6 +1090,7 @@ def extract_information_with_metadata(
             )
 
             selected_model = model_id or MODEL
+            api_calls += 1
             response = client.models.generate_content(
                 model=selected_model,
                 contents=contents,
@@ -1082,19 +1104,19 @@ def extract_information_with_metadata(
         # 전송 타임아웃(httpx2.ReadTimeout 등) → EXECUTION_TIMEOUT
         # ConnectTimeout은 전송 오류이기도 하므로 반드시 먼저 처리한다.
         except _TIMEOUT_ERRORS as exc:
-            raise ExecutionTimeoutError(
+            raise preserve_attempt_metadata(ExecutionTimeoutError(
                 "Gemini API 호출 시간이 초과되었습니다.",
                 reason="CALL_TIMEOUT",
                 retryable=True,
-            ) from exc
+            ), selected_model) from exc
 
         # 연결 실패 등 전송 오류(httpx2.ConnectError 등) → INFERENCE_FAILED
         except _TRANSPORT_ERRORS as exc:
-            raise InferenceError(
+            raise preserve_attempt_metadata(InferenceError(
                 "Gemini API 네트워크 연결에 실패했습니다.",
                 reason="NETWORK_ERROR",
                 retryable=True,
-            ) from exc
+            ), selected_model) from exc
 
         except errors.ServerError as exc:
             elapsed = time.perf_counter() - start
@@ -1106,12 +1128,12 @@ def extract_information_with_metadata(
             )
 
             if attempt == MAX_ATTEMPTS - 1:
-                raise InferenceError(
+                raise preserve_attempt_metadata(InferenceError(
                     f"Gemini 서버 오류: "
                     f"{MAX_ATTEMPTS}회 시도했지만 실패했습니다.",
                     reason="SERVER_ERROR",
                     retryable=True,
-                ) from exc
+                ), selected_model) from exc
 
             wait_seconds = 2 ** attempt
             left = _seconds_left(deadline)
@@ -1120,11 +1142,11 @@ def extract_information_with_metadata(
                 left is not None
                 and left - effective_return_margin_sec - wait_seconds <= 0
             ):
-                raise ExecutionTimeoutError(
+                raise preserve_attempt_metadata(ExecutionTimeoutError(
                     "재시도할 시간이 남지 않았습니다.",
                     reason="DEADLINE_EXCEEDED",
                     retryable=False,
-                ) from exc
+                ), selected_model) from exc
 
             print(f"{wait_seconds}초 후 재시도...")
 
@@ -1132,33 +1154,54 @@ def extract_information_with_metadata(
             continue
 
         except errors.ClientError as exc:
-            raise _map_client_error(exc) from exc
+            raise preserve_attempt_metadata(_map_client_error(exc), selected_model) from exc
 
         except errors.APIError as exc:
-            raise InferenceError(
+            raise preserve_attempt_metadata(InferenceError(
                 f"Gemini API 오류: "
                 f"{getattr(exc, 'code', None)}",
                 reason="API_ERROR",
                 retryable=False,
-            ) from exc
+            ), selected_model) from exc
 
         elapsed = time.perf_counter() - start
 
         usage = print_usage(response, elapsed)
+        if isinstance(usage, dict) and type(usage.get("input_tokens")) is int:
+            observed_input_tokens.append(usage["input_tokens"])
 
-        result = _process_response(
-            response,
-            document_input,
-            example_id,
-            source_adapter=source_adapter,
-            hybrid=hybrid,
-            debug_artifact_scope=debug_artifact_scope,
-        )
+        try:
+            result = _process_response(
+                response,
+                document_input,
+                example_id,
+                source_adapter=source_adapter,
+                hybrid=hybrid,
+                debug_artifact_scope=debug_artifact_scope,
+            )
+        except OutputValidationError as exc:
+            exc.inference_metadata = {
+                "model": selected_model,
+                "attempts": api_calls,
+                "usage": {"input_tokens": sum(observed_input_tokens)} if observed_input_tokens else {},
+                "usage_status": (
+                    "complete" if len(observed_input_tokens) == api_calls
+                    else "partial" if observed_input_tokens else "not_available"
+                ),
+            }
+            raise
 
         metadata = {
             "model": selected_model,
-            "attempts": attempt + 1,
-            "usage": usage,
+            "attempts": api_calls,
+            "usage": {
+                **(usage if isinstance(usage, dict) else {}),
+                "input_tokens": sum(observed_input_tokens) if observed_input_tokens else None,
+            },
+            "usage_status": (
+                "complete" if len(observed_input_tokens) == api_calls
+                else "partial" if observed_input_tokens else "not_available"
+            ),
         }
 
         return result, metadata
