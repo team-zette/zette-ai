@@ -19,6 +19,7 @@ from extraction import (
     map_input_failure,
     restore_extraction_sources,
 )
+from extraction import input_adapter
 from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_errors import OutputValidationError
 from ai.extraction_errors import ExtractionInputError
@@ -950,6 +951,80 @@ def test_restore_rejects_duplicate_quote_with_ambiguous_original_position():
 
     with pytest.raises(SourceRestorationError):
         restore_extraction_sources(result, adapted)
+
+
+def test_restore_pdf_multisource_quote_with_value_in_single_source_part():
+    text = "마감은 2027-03-15입니다. 제출은 온라인으로 하세요."
+    split = text.index(" 제출은")
+    position = lambda paragraph_index: {
+        "surface_id": "surface_0",
+        "page": 1,
+        "section": None,
+        "paragraph_index": paragraph_index,
+        "table_index": None,
+        "cell": None,
+        "region": {"x": paragraph_index * 50, "y": 10, "width": 40, "height": 10},
+        "note": None,
+    }
+    document = {
+        "document_structure_version": "0.1.0",
+        "file_type": "pdf",
+        "order_status": "reported",
+        "surfaces": [{
+            "surface_id": "surface_0", "kind": "page", "page": 1,
+            "width": 600, "height": 800, "unit": "point",
+        }],
+        "elements": [{
+            "element_id": "element_0",
+            "source_ref": "pages[0].blocks[0]",
+            "parent_id": None,
+            "kind": "paragraph",
+            "text": text,
+            "heading_level": None,
+            "grid": None,
+            "source_spans": [
+                {
+                    "text_range": {"start": 0, "end": split},
+                    "extraction_method": "text",
+                    "position": position(0),
+                },
+                {
+                    "text_range": {"start": split, "end": len(text)},
+                    "extraction_method": "text",
+                    "position": position(1),
+                },
+            ],
+        }],
+    }
+    adapted = adapt_extraction_input(
+        document,
+        document_id="run/pdf-multi-source-value",
+        config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+    )
+    assert adapted.status == "ready"
+    paragraph = adapted.document_input["paragraphs"][0]
+    value_start = paragraph["text"].index("2027-03-15")
+    value_recovery = input_adapter._recover_input_selection(
+        adapted, 0, value_start, value_start + len("2027-03-15")
+    )
+    assert paragraph["source_location"]["paragraph_index"] is None
+    assert value_recovery["source_location"]["paragraph_index"] == 0
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["eligibility_conditions"] = [{
+        "item_status": "present",
+        "evidence_quote": paragraph["text"],
+        "source_value": "2027-03-15",
+        "source_location": paragraph["source_location"],
+        "review_reasons": [],
+        "review_note": None,
+    }]
+
+    restored = restore_extraction_sources(result, adapted)
+    item = restored["fields"]["eligibility_conditions"][0]
+    assert item["evidence_quote"] == text
+    assert item["source_value"] == "2027-03-15"
+    assert item["source_location"]["locator_type"] == "pdf_text"
+    assert item["source_location"]["paragraph_index"] is None
 
 
 @pytest.mark.parametrize(

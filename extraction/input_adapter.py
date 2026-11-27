@@ -986,14 +986,55 @@ def _restore_text(
 
 def _restore_value_in_quote(
     adapted: ExtractionInputAdapterResult,
-    source_location: dict[str, Any],
+    quote_recovery: dict[str, Any],
     quote: str,
     value: str,
 ) -> dict[str, Any]:
     """검증된 인용 범위 안에서 유일한 값만 원문 위치로 복원한다."""
+    quote_range = quote_recovery.get("raw_range")
+    quote_fragments = quote_recovery.get("source_fragments")
+    if (
+        not isinstance(quote_range, dict)
+        or type(quote_range.get("start")) is not int
+        or type(quote_range.get("end")) is not int
+        or not isinstance(quote_fragments, list)
+        or not quote_fragments
+    ):
+        raise SourceRestorationError("검증된 인용의 원문 범위와 source part를 확인할 수 없습니다.")
+
+    def belongs_to_quote(recovery: dict[str, Any]) -> bool:
+        value_range = recovery.get("raw_range")
+        value_fragments = recovery.get("source_fragments")
+        if (
+            recovery.get("element_id") != quote_recovery.get("element_id")
+            or not isinstance(value_range, dict)
+            or type(value_range.get("start")) is not int
+            or type(value_range.get("end")) is not int
+            or not quote_range["start"] <= value_range["start"] < value_range["end"] <= quote_range["end"]
+            or not isinstance(value_fragments, list)
+            or not value_fragments
+        ):
+            return False
+
+        quote_parts = {fragment.get("span_index"): fragment for fragment in quote_fragments}
+        for fragment in value_fragments:
+            quote_part = quote_parts.get(fragment.get("span_index"))
+            part_range = fragment.get("text_range")
+            quote_part_range = quote_part.get("text_range") if quote_part else None
+            if (
+                not isinstance(part_range, dict)
+                or not isinstance(quote_part_range, dict)
+                or fragment.get("position") != quote_part.get("position")
+                or type(part_range.get("start")) is not int
+                or type(part_range.get("end")) is not int
+                or not quote_part_range["start"] <= part_range["start"] < part_range["end"] <= quote_part_range["end"]
+            ):
+                return False
+        return True
+
     candidates: list[dict[str, Any]] = []
     for index, paragraph in enumerate(adapted.document_input["paragraphs"]):
-        if paragraph.get("source_location") != source_location:
+        if paragraph.get("source_location") != quote_recovery.get("source_location"):
             continue
         text = paragraph["text"]
         quote_starts = [m for m in range(len(text)) if text.startswith(quote, m)]
@@ -1003,7 +1044,7 @@ def _restore_value_in_quote(
                 continue
             start = quote_start + value_starts[0]
             recovered = _recover_input_selection(adapted, index, start, start + len(value))
-            if recovered["source_location"] == source_location:
+            if belongs_to_quote(recovered):
                 candidates.append(recovered)
     if not candidates:
         raise SourceRestorationError("근거 인용 안에서 값을 하나의 원문 위치로 확정할 수 없습니다.")
@@ -1046,7 +1087,7 @@ def restore_extraction_sources(
             source_value = item.get("source_value")
             if isinstance(source_value, str) and source_value:
                 value_recovery = _restore_value_in_quote(
-                    adapted, evidence["source_location"], quote, source_value
+                    adapted, evidence, quote, source_value
                 )
                 item["source_value"] = value_recovery["evidence_quote"]
 
