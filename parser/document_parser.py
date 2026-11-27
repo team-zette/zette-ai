@@ -5,6 +5,7 @@ from parser.pdf_parser import extract_pdf_text
 from parser.docx_parser import extract_docx_text
 from parser.image_ocr import extract_image_text
 from parser.hwp_parser import extract_hwp_text
+from parser.deadline import parse_deadline, remaining_seconds
 from parser.errors import ParserError
 
 logger = logging.getLogger(__name__)
@@ -24,7 +25,12 @@ def _failure(code: str, message: str, reason: str | None = None) -> dict:
     return {"status": "failure", "error": error}
 
 
-def parse_document(file_path: str) -> dict:
+def parse_document(
+    file_path: str,
+    *,
+    deadline_at=None,
+    return_margin_sec: float = 0.0,
+) -> dict:
     """파일 형식별 텍스트를 추출하고 실패 이유를 안전하게 반환한다."""
     path = Path(file_path)
     if not path.is_file():
@@ -36,8 +42,17 @@ def parse_document(file_path: str) -> dict:
         return _failure("UNSUPPORTED_FILE_TYPE", "지원하지 않는 파일 형식입니다.")
 
     try:
+        deadline = parse_deadline(deadline_at)
+        remaining_seconds(deadline, return_margin_sec=return_margin_sec)
         if extension == ".pdf":
-            pages = extract_pdf_text(str(path))
+            if deadline is None and return_margin_sec == 0.0:
+                pages = extract_pdf_text(str(path))
+            else:
+                pages = extract_pdf_text(
+                    str(path),
+                    deadline_at=deadline,
+                    return_margin_sec=return_margin_sec,
+                )
             if not any(_has_text(page) for page in pages):
                 if any(page.get("ocr_attempted") for page in pages):
                     return _failure(
@@ -51,10 +66,23 @@ def parse_document(file_path: str) -> dict:
                     "PDF에서 추출된 텍스트가 없습니다. 문서 내용을 확인해 주세요.",
                     "NO_TEXT_FOUND",
                 )
-            return {"status": "success", "file_type": "pdf", "pages": pages}
+            return {
+                "status": "success",
+                "file_type": "pdf",
+                "pages": pages,
+                "stage_metrics": {
+                    "ocr_duration_ms": sum(
+                        page.get("ocr_duration_ms", 0)
+                        for page in pages
+                        if isinstance(page, dict)
+                        and type(page.get("ocr_duration_ms", 0)) is int
+                    ),
+                },
+            }
 
         if extension == ".docx":
             result = extract_docx_text(str(path))
+            remaining_seconds(deadline, return_margin_sec=return_margin_sec)
             if not _has_text(result):
                 return _failure(
                     "PARSING_FAILED",
@@ -65,6 +93,7 @@ def parse_document(file_path: str) -> dict:
 
         if extension == ".hwp":
             result = extract_hwp_text(str(path))
+            remaining_seconds(deadline, return_margin_sec=return_margin_sec)
             if not _has_text(result):
                 return _failure(
                     "PARSING_FAILED",
@@ -74,7 +103,14 @@ def parse_document(file_path: str) -> dict:
             return {"status": "success", "file_type": "hwp", "result": result}
 
         if extension in (".png", ".jpg", ".jpeg"):
-            result = extract_image_text(str(path))
+            if deadline is None and return_margin_sec == 0.0:
+                result = extract_image_text(str(path))
+            else:
+                result = extract_image_text(
+                    str(path),
+                    deadline_at=deadline,
+                    return_margin_sec=return_margin_sec,
+                )
             if not _has_text(result):
                 return _failure(
                     "OCR_FAILED",
@@ -82,7 +118,14 @@ def parse_document(file_path: str) -> dict:
                     "이미지 품질을 확인해 주세요.",
                     "OCR_NO_TEXT",
                 )
-            return {"status": "success", "file_type": "image", "result": result}
+            return {
+                "status": "success",
+                "file_type": "image",
+                "result": result,
+                "stage_metrics": {
+                    "ocr_duration_ms": result.get("ocr_duration_ms", 0),
+                },
+            }
 
     except FileNotFoundError:
         return _failure("FILE_NOT_FOUND", "파일을 찾을 수 없습니다.")

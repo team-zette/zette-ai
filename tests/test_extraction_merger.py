@@ -21,7 +21,14 @@ from ai.extraction_validator import (
 )
 from ai.gemini_extractor import parse_gemini_json, validate_extraction_result
 from ai.schedule_context import obligation_key
-from extraction import ExtractionInputConfig, PreprocessingMode, adapt_extraction_input
+from extraction import (
+    ExtractionInputConfig,
+    PreprocessingMode,
+    adapt_extraction_input,
+    collect_verified_review_sources,
+    restore_extraction_sources,
+)
+from ai.result_contract import build_review_evidence, validate_analysis_result_semantics
 from preprocessing import build_common_document
 
 
@@ -130,6 +137,18 @@ def test_korean_datetime_evidence_for_same_obligation_becomes_real_conflict():
             "2027-05-10T17:00+09:00",
             "2027-05-11T18:00+09:00",
         ]
+    restored = restore_extraction_sources(merged.result, adapted)
+    review_sources = collect_verified_review_sources(restored, adapted)
+    assert all(len(review_sources[item["item_id"]]) == 1 for item in restored["fields"]["final_deadlines"])
+    coverage = {"status": "complete", "issues": []}
+    review_evidence = build_review_evidence(
+        restored["fields"], coverage, review_sources=review_sources,
+    )
+    assert not validate_analysis_result_semantics({
+        "fields": restored["fields"],
+        "coverage": coverage,
+        "review_evidence": review_evidence,
+    })
 
 
 def test_cross_field_due_date_accepts_equivalent_aware_iso_spelling():

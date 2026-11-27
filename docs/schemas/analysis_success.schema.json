@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.local/schemas/analysis-success-0.1.1.json",
+  "$id": "https://example.local/schemas/analysis-success-0.2.0.json",
   "title": "Zette AI 분석 성공 결과",
   "type": "object",
   "additionalProperties": false,
@@ -15,10 +15,10 @@
   ],
   "properties": {
     "contract_schema_version": {
-      "const": "0.1.1"
+      "const": "0.2.0"
     },
     "result_schema_version": {
-      "const": "1.0.0"
+      "const": "1.1.0"
     },
     "status": {
       "const": "success"
@@ -32,11 +32,13 @@
     "analysis_result": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["fields"],
+      "required": ["fields", "coverage", "review_evidence"],
       "properties": {
         "fields": {
-          "$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/properties/fields"
-        }
+          "$ref": "https://example.local/schemas/support-document-answer-key-1.1.0.json#/properties/fields"
+        },
+        "coverage": {"$ref": "#/$defs/coverage"},
+        "review_evidence": {"$ref": "#/$defs/review_evidence"}
       }
     },
     "execution_metadata": {
@@ -44,6 +46,62 @@
     }
   },
   "$defs": {
+    "coverage_issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "source_location"],
+      "properties": {
+        "reason": {"enum": ["partial_ocr_failure", "unprocessed_source"]},
+        "source_location": {"$ref": "https://example.local/schemas/support-document-answer-key-1.1.0.json#/$defs/source_location"}
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "issues"],
+      "properties": {
+        "status": {"enum": ["complete", "partial"]},
+        "issues": {"type": "array", "items": {"$ref": "#/$defs/coverage_issue"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "complete"}}, "required": ["status"]}, "then": {"properties": {"issues": {"maxItems": 0}}}},
+        {"if": {"properties": {"status": {"const": "partial"}}, "required": ["status"]}, "then": {"properties": {"issues": {"minItems": 1}}}}
+      ]
+    },
+    "review_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "source_value", "evidence_quote", "source_location"],
+      "properties": {
+        "role": {"enum": ["primary", "supporting", "conflicting"]},
+        "source_value": {"type": ["string", "null"]},
+        "evidence_quote": {"type": "string", "minLength": 1},
+        "source_location": {"$ref": "https://example.local/schemas/support-document-answer-key-1.1.0.json#/$defs/source_location"}
+      }
+    },
+    "unavailable_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "source_location"],
+      "properties": {
+        "reason": {"enum": ["partial_ocr_failure", "unprocessed_source"]},
+        "source_location": {"$ref": "https://example.local/schemas/support-document-answer-key-1.1.0.json#/$defs/source_location"}
+      }
+    },
+    "review_evidence_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "sources", "unavailable_ranges"],
+      "properties": {
+        "item_id": {"type": "string", "pattern": "^[A-Z]{2,4}-[0-9]{3}$"},
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/review_source"}},
+        "unavailable_ranges": {"type": "array", "items": {"$ref": "#/$defs/unavailable_range"}}
+      }
+    },
+    "review_evidence": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/review_evidence_item"}
+    },
     "nonempty_string": {
       "type": "string",
       "minLength": 1

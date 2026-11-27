@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://example.local/schemas/analysis-failure-0.1.1.json",
+  "$id": "https://example.local/schemas/analysis-failure-0.2.0.json",
   "title": "Zette AI 분석 실패 결과",
   "type": "object",
   "additionalProperties": false,
@@ -15,10 +15,10 @@
   ],
   "properties": {
     "contract_schema_version": {
-      "const": "0.1.1"
+      "const": "0.2.0"
     },
     "result_schema_version": {
-      "const": "1.0.0"
+      "const": "1.1.0"
     },
     "status": {
       "const": "failure"

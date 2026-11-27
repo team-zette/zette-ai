@@ -1,6 +1,6 @@
 {
-  "contract_schema_version": "0.1.1",
-  "result_schema_version": "1.0.0",
+  "contract_schema_version": "0.2.0",
+  "result_schema_version": "1.1.0",
   "status": "success",
   "request_context": {
     "analysis_job_id": "job_synthetic_001",
@@ -274,10 +274,60 @@
           "review_note": null
         }
       ]
-    }
+    },
+    "coverage": {
+      "status": "complete",
+      "issues": []
+    },
+    "review_evidence": [
+      {
+        "item_id": "PER-001",
+        "sources": [
+          {
+            "role": "primary",
+            "source_value": "2027년 봄에 후속 프로그램 운영 예정",
+            "evidence_quote": "후속 프로그램은 2027년 봄에 운영할 예정입니다.",
+            "source_location": {
+              "locator_type": "pdf_text",
+              "page": 1,
+              "section": "후속 프로그램",
+              "paragraph_index": 2,
+              "table_index": null,
+              "cell": null,
+              "image_region": null,
+              "locator_text": "2027년 봄",
+              "location_note": "본문 세 번째 문단"
+            }
+          }
+        ],
+        "unavailable_ranges": []
+      },
+      {
+        "item_id": "DL-001",
+        "sources": [
+          {
+            "role": "primary",
+            "source_value": "2026년 11월 10일까지",
+            "evidence_quote": "2026년 11월 10일까지 사업계획서와 개인정보 이용 동의서를 이메일로 제출해야 합니다.",
+            "source_location": {
+              "locator_type": "pdf_text",
+              "page": 1,
+              "section": "제출 안내",
+              "paragraph_index": 0,
+              "table_index": null,
+              "cell": null,
+              "image_region": null,
+              "locator_text": "2026년 11월 10일까지",
+              "location_note": "본문 첫 번째 문단"
+            }
+          }
+        ],
+        "unavailable_ranges": []
+      }
+    ]
   },
   "execution_metadata": {
-    "analysis_version": "0.2.0-dev.1",
+    "analysis_version": "0.3.0-dev.1",
     "gemini_model_id": "models/gemini-example",
     "preprocessing_version": "0.1.0-dev.1",
     "inference_call_count": 1,

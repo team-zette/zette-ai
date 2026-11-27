@@ -156,7 +156,9 @@ def _source_evidence_errors(result: dict, document_input: dict) -> list[str]:
     for field, items in fields.items():
         for number, item in enumerate(items):
             item_id = _item_id(item, field, number)
-            if item.get("item_status") == "not_found":
+            if item.get("item_status") in {
+                "not_found", "not_applicable", "unverified",
+            }:
                 continue
 
             quote = item.get("evidence_quote")

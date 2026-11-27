@@ -9,7 +9,9 @@ from enum import Enum
 import json
 from typing import Any
 
+from ai.date_value_utils import canonical_iso
 from ai.extraction_errors import OutputValidationError
+from ai.schedule_context import input_paragraph_index, obligation_key
 from extraction.date_rules import DateCandidate, extract_date_candidates
 from preprocessing import chunk_document, clean_document, recover_chunk, recover_source
 
@@ -43,6 +45,7 @@ class ExtractionInputConfig:
     contexts: Mapping[str, Any] | None = None
     timezone_name: str | None = "Asia/Seoul"
     deadline_exceeded: bool = False
+    partial_coverage_contract_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,8 @@ def map_input_failure(kind: InputFailureKind) -> dict[str, Any]:
 
 def _parser_failure_kind(document: dict[str, Any]) -> InputFailureKind:
     code = document.get("error", {}).get("code")
+    if code == "EXECUTION_TIMEOUT":
+        return InputFailureKind.TIMEOUT
     if code == "OCR_FAILED":
         return InputFailureKind.OCR
     if code in {"FILE_NOT_FOUND", "UNSUPPORTED_FILE_TYPE"}:
@@ -126,7 +131,12 @@ def _parser_failure_kind(document: dict[str, Any]) -> InputFailureKind:
 
 
 def _empty_document_input() -> dict[str, Any]:
-    return {"document_complete": False, "paragraphs": [], "date_candidates": []}
+    return {
+        "document_complete": False,
+        "paragraphs": [],
+        "date_candidates": [],
+        "coverage": {"status": "partial", "issues": [], "warning_links": []},
+    }
 
 
 def _failure_result(
@@ -161,6 +171,8 @@ def _validate_config(config: ExtractionInputConfig) -> None:
         raise ValueError("preprocessing_mode은 PreprocessingMode여야 합니다.")
     if type(config.deadline_exceeded) is not bool:
         raise ValueError("deadline_exceeded는 불리언이어야 합니다.")
+    if type(config.partial_coverage_contract_enabled) is not bool:
+        raise ValueError("partial_coverage_contract_enabled는 불리언이어야 합니다.")
     if config.timezone_name not in (None, "Asia/Seoul"):
         raise ValueError("시간대 정책은 None 또는 Asia/Seoul이어야 합니다.")
     if config.preprocessing_mode == PreprocessingMode.ON:
@@ -595,6 +607,113 @@ def _link_ocr_warnings(
     return linked
 
 
+def _verified_numeric_warning_sources(
+    document: dict[str, Any],
+    paragraph_sources: list[dict[str, Any]],
+    paragraphs: list[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
+    """숫자 충돌 경고의 두 후보가 실제 모델 입력에 있는지 내부적으로 확인한다.
+
+    이 결과는 모델 입력이나 외부 응답으로 노출하지 않는다. 각각의 native/OCR
+    문자열이 연결된 문단에 실제로 존재할 때만 후속 결과 봉투가 복수 근거로
+    사용할 수 있다. 한쪽이라도 확인되지 않으면 값은 유지할 근거가 충분하지
+    않다는 것을 정규화 단계에 전달한다.
+    """
+    records: list[list[dict[str, Any]]] = []
+    warnings = document.get("ocr_warnings", [])
+    if not isinstance(warnings, list):
+        return records
+    for warning in warnings:
+        verified: list[dict[str, Any]] = []
+        if isinstance(warning, dict) and warning.get("type") == "NUMERIC_CONFLICT":
+            linked_traces = [
+                trace
+                for trace in paragraph_sources
+                if _warning_linked_to_trace(warning, trace)
+            ]
+            for source_type, key in (("native", "native_text"), ("ocr", "ocr_text")):
+                value = warning.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                for trace in linked_traces:
+                    index = trace.get("paragraph_index")
+                    if (
+                        type(index) is int
+                        and 0 <= index < len(paragraphs)
+                        and value in paragraphs[index].get("text", "")
+                    ):
+                        verified.append(
+                            {
+                                "source_type": source_type,
+                                "paragraph_index": index,
+                                "source_text": value,
+                            }
+                        )
+                        break
+        records.append(verified)
+    return records
+
+
+def _attach_verified_warning_counts(
+    warnings: list[dict[str, Any]],
+    source_sets: list[list[dict[str, Any]]],
+) -> None:
+    """안전한 경고 추적에 검증된 숫자 근거 개수만 덧붙인다."""
+    for warning, sources in zip(warnings, source_sets):
+        if warning.get("warning_type") == "NUMERIC_CONFLICT":
+            warning["verified_source_count"] = len(sources)
+
+
+def _coverage_location(warning: dict[str, Any]) -> dict[str, Any]:
+    """OCR 누락 범위의 안전한 위치만 만든다.
+
+    경고의 원문 문자열이나 내부 source_ref는 결과 계약으로 옮기지 않는다.
+    페이지가 확인되면 페이지 위치를, 그렇지 않으면 문서 범위를 사용한다.
+    """
+    page = warning.get("page")
+    if type(page) is int and page >= 1:
+        return {
+            "locator_type": "pdf_text",
+            "page": page,
+            "section": None,
+            "paragraph_index": None,
+            "table_index": None,
+            "cell": None,
+            "image_region": None,
+            "locator_text": None,
+            "location_note": "해당 페이지의 OCR 범위가 불완전합니다.",
+        }
+    return _document_scope("OCR 범위가 불완전하여 문서 전체 존재 여부를 확인할 수 없습니다.")
+
+
+def _coverage_from_warnings(warnings: list[dict[str, Any]]) -> dict[str, Any]:
+    """부분 OCR 실패만 분석 범위 불완전으로 승격한다."""
+    issues = [
+        {
+            "reason": "partial_ocr_failure",
+            "source_location": _coverage_location(warning),
+        }
+        for warning in warnings
+        if warning.get("warning_type") == "PARTIAL_OCR_FAILURE"
+    ]
+    return {
+        "status": "partial" if issues else "complete",
+        "issues": issues,
+        # 정규화 단계에서 실제 영향 항목만 검토 대상으로 만드는 내부 연결이다.
+        # 결과 봉투에는 status와 issues만 공개한다.
+        "warning_links": [
+            {
+                "warning_type": warning.get("warning_type"),
+                "paragraph_indices": deepcopy(warning.get("paragraph_indices", [])),
+                "link_status": warning.get("link_status"),
+                "verified_source_count": warning.get("verified_source_count", 0),
+            }
+            for warning in warnings
+            if warning.get("warning_type") in {"NUMERIC_CONFLICT", "PARTIAL_OCR_FAILURE"}
+        ],
+    }
+
+
 def _recover_input_selection(
     adapted: ExtractionInputAdapterResult,
     paragraph_index: int,
@@ -865,6 +984,76 @@ def _restore_text(
     return recoveries[0]
 
 
+def _restore_value_in_quote(
+    adapted: ExtractionInputAdapterResult,
+    quote_recovery: dict[str, Any],
+    quote: str,
+    value: str,
+) -> dict[str, Any]:
+    """검증된 인용 범위 안에서 유일한 값만 원문 위치로 복원한다."""
+    quote_range = quote_recovery.get("raw_range")
+    quote_fragments = quote_recovery.get("source_fragments")
+    if (
+        not isinstance(quote_range, dict)
+        or type(quote_range.get("start")) is not int
+        or type(quote_range.get("end")) is not int
+        or not isinstance(quote_fragments, list)
+        or not quote_fragments
+    ):
+        raise SourceRestorationError("검증된 인용의 원문 범위와 source part를 확인할 수 없습니다.")
+
+    def belongs_to_quote(recovery: dict[str, Any]) -> bool:
+        value_range = recovery.get("raw_range")
+        value_fragments = recovery.get("source_fragments")
+        if (
+            recovery.get("element_id") != quote_recovery.get("element_id")
+            or not isinstance(value_range, dict)
+            or type(value_range.get("start")) is not int
+            or type(value_range.get("end")) is not int
+            or not quote_range["start"] <= value_range["start"] < value_range["end"] <= quote_range["end"]
+            or not isinstance(value_fragments, list)
+            or not value_fragments
+        ):
+            return False
+
+        quote_parts = {fragment.get("span_index"): fragment for fragment in quote_fragments}
+        for fragment in value_fragments:
+            quote_part = quote_parts.get(fragment.get("span_index"))
+            part_range = fragment.get("text_range")
+            quote_part_range = quote_part.get("text_range") if quote_part else None
+            if (
+                not isinstance(part_range, dict)
+                or not isinstance(quote_part_range, dict)
+                or fragment.get("position") != quote_part.get("position")
+                or type(part_range.get("start")) is not int
+                or type(part_range.get("end")) is not int
+                or not quote_part_range["start"] <= part_range["start"] < part_range["end"] <= quote_part_range["end"]
+            ):
+                return False
+        return True
+
+    candidates: list[dict[str, Any]] = []
+    for index, paragraph in enumerate(adapted.document_input["paragraphs"]):
+        if paragraph.get("source_location") != quote_recovery.get("source_location"):
+            continue
+        text = paragraph["text"]
+        quote_starts = [m for m in range(len(text)) if text.startswith(quote, m)]
+        for quote_start in quote_starts:
+            value_starts = [m for m in range(len(quote)) if quote.startswith(value, m)]
+            if len(value_starts) != 1:
+                continue
+            start = quote_start + value_starts[0]
+            recovered = _recover_input_selection(adapted, index, start, start + len(value))
+            if belongs_to_quote(recovered):
+                candidates.append(recovered)
+    if not candidates:
+        raise SourceRestorationError("근거 인용 안에서 값을 하나의 원문 위치로 확정할 수 없습니다.")
+    first = candidates[0]
+    if any(candidate != first for candidate in candidates[1:]):
+        raise SourceRestorationError("근거 인용 안에서 값의 원문 위치가 모호합니다.")
+    return first
+
+
 def restore_extraction_sources(
     result: dict[str, Any],
     adapted: ExtractionInputAdapterResult,
@@ -883,7 +1072,9 @@ def restore_extraction_sources(
         if not isinstance(items, list):
             raise SourceRestorationError("추출 필드는 항목 배열이어야 합니다.")
         for item in items:
-            if item.get("item_status") in {"not_found", "not_applicable"}:
+            if item.get("item_status") in {
+                "not_found", "not_applicable", "unverified",
+            }:
                 continue
             quote = item.get("evidence_quote")
             location = item.get("source_location")
@@ -895,12 +1086,194 @@ def restore_extraction_sources(
 
             source_value = item.get("source_value")
             if isinstance(source_value, str) and source_value:
-                value_recovery = _restore_text(adapted, location, source_value)
+                value_recovery = _restore_value_in_quote(
+                    adapted, evidence, quote, source_value
+                )
                 item["source_value"] = value_recovery["evidence_quote"]
 
             review = _merge_review(item, evidence)
             item.update(review)
     return restored
+
+
+def collect_verified_review_sources(
+    result: dict[str, Any],
+    adapted: ExtractionInputAdapterResult,
+) -> dict[str, list[dict[str, Any]]]:
+    """복원된 결과에 연결된 상충 근거의 추가 원문 근거를 반환한다.
+
+    반환값은 결과 봉투를 만들 때만 사용되는 내부 입력이다. 입력 문단과 원문
+    위치 양쪽에서 복원 가능한 native/OCR 및 날짜 후보만 보존하며, 자동으로
+    어느 한 후보를 우선하지 않는다. 복원되지 않은 경고 문자열은 외부 근거로
+    승격하지 않는다.
+    """
+    context = adapted._recovery_context
+    if (
+        adapted.status != "ready"
+        or not isinstance(context, dict)
+        or not isinstance(result, dict)
+        or not isinstance(result.get("fields"), dict)
+    ):
+        raise SourceRestorationError("검토 근거에는 준비된 원문 복원 컨텍스트가 필요합니다.")
+    source_sets = context.get("verified_warning_sources")
+    if not isinstance(source_sets, list):
+        return {}
+
+    candidate_groups: list[list[dict[str, Any]]] = []
+    for source_set in source_sets:
+        if not isinstance(source_set, list):
+            continue
+        group: list[dict[str, Any]] = []
+        for source in source_set:
+            if not isinstance(source, dict):
+                continue
+            index = source.get("paragraph_index")
+            text = source.get("source_text")
+            if type(index) is not int or not isinstance(text, str) or not text:
+                continue
+            paragraph = adapted.document_input["paragraphs"][index]
+            start = paragraph["text"].find(text)
+            if start < 0:
+                continue
+            try:
+                recovered = _recover_input_selection(adapted, index, start, start + len(text))
+            except SourceRestorationError:
+                continue
+            group.append(
+                {
+                    "role": "conflicting",
+                    "source_value": recovered["evidence_quote"],
+                    "evidence_quote": recovered["evidence_quote"],
+                    "source_location": recovered["source_location"],
+                }
+            )
+        if group:
+            candidate_groups.append(group)
+
+    # 날짜 conflict는 OCR 경고가 아니라 파서 날짜 후보의 같은 제출 의무 내
+    # 상충으로 확정된다. 이 후보들도 원문으로 복원해 복수 근거에 포함한다.
+    date_sources: list[dict[str, Any]] = []
+    for candidate in adapted.document_input.get("date_candidates", []):
+        if not isinstance(candidate, dict):
+            continue
+        normalized = candidate.get("normalized_value")
+        source_text = candidate.get("source_text")
+        index = candidate.get("input_index")
+        if (
+            not isinstance(normalized, dict)
+            or not isinstance(source_text, str)
+            or type(index) is not int
+            or not 0 <= index < len(adapted.document_input["paragraphs"])
+        ):
+            continue
+        value = normalized.get("start_iso") or normalized.get("end_iso")
+        if not isinstance(value, str):
+            continue
+        try:
+            recovered = _restore_text(
+                adapted,
+                adapted.document_input["paragraphs"][index]["source_location"],
+                source_text,
+            )
+        except SourceRestorationError:
+            continue
+        date_sources.append(
+            {
+                "canonical_value": canonical_iso(value),
+                "paragraph_index": index,
+                "source": {
+                    "role": "conflicting",
+                    "source_value": recovered["evidence_quote"],
+                    "evidence_quote": recovered["evidence_quote"],
+                    "source_location": recovered["source_location"],
+                },
+            }
+        )
+
+    by_item: dict[str, list[dict[str, Any]]] = {}
+    for items in result["fields"].values():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if (
+                not isinstance(item, dict)
+                or "conflicting_source" not in item.get("review_reasons", [])
+                or not isinstance(item.get("item_id"), str)
+                or not isinstance(item.get("source_location"), dict)
+            ):
+                continue
+            matched = [
+                deepcopy(source)
+                for group in candidate_groups
+                if any(source["source_location"] == item["source_location"] for source in group)
+                for source in group
+            ]
+            normalized = item.get("normalized_value")
+            date_value = (
+                normalized.get("due_date")
+                if isinstance(normalized, dict) and isinstance(normalized.get("due_date"), dict)
+                else normalized
+            )
+            conflict_values = (
+                date_value.get("conflict_values")
+                if isinstance(date_value, dict) and date_value.get("date_type") == "conflict"
+                else None
+            )
+            item_index = input_paragraph_index(
+                adapted.document_input["paragraphs"],
+                item["source_location"],
+                item.get("evidence_quote"),
+            )
+            if isinstance(conflict_values, list) and type(item_index) is int:
+                wanted = {
+                    canonical_iso(value)
+                    for value in conflict_values
+                    if isinstance(value, str)
+                }
+                item_key = obligation_key(
+                    adapted.document_input["paragraphs"],
+                    item_index,
+                    item.get("evidence_quote"),
+                )
+                if item_key is not None:
+                    matched.extend(
+                        deepcopy(entry["source"])
+                        for entry in date_sources
+                        if entry["canonical_value"] in wanted
+                        and obligation_key(
+                            adapted.document_input["paragraphs"],
+                            entry["paragraph_index"],
+                            entry["source"]["evidence_quote"],
+                        ) == item_key
+                    )
+            if not matched:
+                continue
+            primary_key = (item.get("evidence_quote"), item.get("source_location"))
+            unique: list[dict[str, Any]] = []
+            seen: set[tuple[Any, ...]] = set()
+            for source in matched:
+                key = (
+                    source.get("evidence_quote"),
+                    repr(source.get("source_location")),
+                )
+                if (
+                    key in seen
+                    or key == (primary_key[0], repr(primary_key[1]))
+                    or (
+                        source.get("source_location") == primary_key[1]
+                        and isinstance(source.get("evidence_quote"), str)
+                        and isinstance(primary_key[0], str)
+                        and (
+                            source["evidence_quote"] in primary_key[0]
+                            or primary_key[0] in source["evidence_quote"]
+                        )
+                    )
+                ):
+                    continue
+                seen.add(key)
+                unique.append(source)
+            by_item[item["item_id"]] = unique
+    return by_item
 
 
 def adapt_extraction_input(
@@ -971,6 +1344,13 @@ def adapt_extraction_input(
     if not paragraphs:
         reasons.append("no_analysis_text")
     ocr_warnings = _link_ocr_warnings(working, paragraph_sources)
+    verified_warning_sources = _verified_numeric_warning_sources(
+        working,
+        paragraph_sources,
+        paragraphs,
+    )
+    _attach_verified_warning_counts(ocr_warnings, verified_warning_sources)
+    document_input["coverage"] = _coverage_from_warnings(ocr_warnings)
     if reasons:
         failure_kind = (
             InputFailureKind.PARSING
@@ -986,6 +1366,19 @@ def adapt_extraction_input(
             ocr_warnings=ocr_warnings,
         )
 
+    if (
+        document_input["coverage"]["status"] == "partial"
+        and not config.partial_coverage_contract_enabled
+    ):
+        return _failure_result(
+            InputFailureKind.OCR,
+            mode,
+            ["partial_ocr_contract_not_enabled"],
+            document_input=document_input,
+            paragraph_sources=paragraph_sources,
+            ocr_warnings=ocr_warnings,
+        )
+
     adapted = ExtractionInputAdapterResult(
         status="ready",
         document_input=document_input,
@@ -993,7 +1386,7 @@ def adapt_extraction_input(
         trace={
             "adapter_version": "0.1.0",
             "preprocessing_mode": mode.value,
-            "not_found_allowed": True,
+            "not_found_allowed": document_input["coverage"]["status"] == "complete",
             "incompleteness_reasons": [],
             "paragraph_sources": paragraph_sources,
             "ocr_warnings": ocr_warnings,
@@ -1001,6 +1394,7 @@ def adapt_extraction_input(
         _recovery_context={
             "document": working,
             "processed": processed if mode == PreprocessingMode.ON else None,
+            "verified_warning_sources": verified_warning_sources,
         },
     )
     try:
