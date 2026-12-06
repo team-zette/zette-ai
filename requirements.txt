@@ -9,3 +9,8 @@ python-dotenv
 httpx==0.28.1
 google-genai>=3.0.0,<4
 httpx2==2.16.0
+fastapi==0.165.1
+uvicorn==0.55.0
+python-multipart==0.0.34
+tzdata==2026.6
+rfc3339-validator==0.1.4
