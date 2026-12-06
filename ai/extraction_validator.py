@@ -105,6 +105,7 @@ def _input_paragraph_index(
 def _conflict_dependency_errors(
     result: dict,
     paragraphs: list[dict],
+    source_trace: dict[str, int] | None = None,
 ) -> list[str]:
     """동일한 충돌 날짜 집합만으로 다른 제출 의무가 연결되지 않았는지 확인한다."""
     fields = _require_result(result)
@@ -133,12 +134,12 @@ def _conflict_dependency_errors(
         action_signature = signature(normalized.get("due_date"))
         if action_signature is None:
             continue
-        action_key = item_obligation_key(paragraphs, action)
+        action_key = item_obligation_key(paragraphs, action, source_trace)
         for dependency_id in normalized.get("dependency_item_ids") or []:
             deadline = deadlines.get(dependency_id)
             if deadline is None or signature(deadline.get("normalized_value")) != action_signature:
                 continue
-            deadline_key = item_obligation_key(paragraphs, deadline)
+            deadline_key = item_obligation_key(paragraphs, deadline,source_trace)
             if action_key is None or deadline_key is None or deadline_key != action_key:
                 errors.append(
                     f"{action.get('item_id')}: 충돌 마감 {dependency_id}가 "
@@ -148,7 +149,12 @@ def _conflict_dependency_errors(
     return errors
 
 
-def _source_evidence_errors(result: dict, document_input: dict) -> list[str]:
+def _source_evidence_errors(
+    result: dict,
+    document_input: dict,
+    source_trace: dict[str, int] | None = None,
+) -> list[str]:
+    from ai.schedule_context import resolve_item_paragraph_index
     fields = _require_result(result)
     paragraphs = _require_document(document_input)
     errors: list[str] = []
@@ -171,7 +177,7 @@ def _source_evidence_errors(result: dict, document_input: dict) -> list[str]:
                 errors.append(f"{item_id}: 원문 위치가 없습니다.")
                 continue
 
-            index = _input_paragraph_index(location, quote, paragraphs)
+            index = resolve_item_paragraph_index(item,paragraphs,source_trace,)
             if type(index) is not int:
                 errors.append(f"{item_id}: 입력 문단 위치를 확인할 수 없습니다.")
                 continue
@@ -285,11 +291,18 @@ def _date_value_matches(
     )
 
 
-def _item_paragraph_index(item: dict, paragraphs: list[dict]):
-    location = item.get("source_location")
-    quote = item.get("evidence_quote")
-    return _input_paragraph_index(location, quote, paragraphs)
+def _item_paragraph_index(
+    item: dict,
+    paragraphs: list[dict],
+    source_trace: dict[str, int] | None = None,
+):
+    from ai.schedule_context import resolve_item_paragraph_index
 
+    return resolve_item_paragraph_index(
+        item,
+        paragraphs,
+        source_trace,
+    )
 
 def _conflict_errors(
     item_id: str,
@@ -299,6 +312,7 @@ def _conflict_errors(
     candidates: list[dict],
     *,
     allow_open_ended: bool = False,
+    source_trace: dict[str, int] | None = None,
 ) -> list[str]:
     """충돌 날짜가 원문 후보로 확인되고 같은 제출 의무에 속하는지 검증한다."""
     conflict_values = value.get("conflict_values")
@@ -312,7 +326,7 @@ def _conflict_errors(
     ):
         return [f"{item_id}: 충돌 날짜 값이 올바르지 않습니다."]
 
-    item_index = _item_paragraph_index(item, paragraphs)
+    item_index = _item_paragraph_index(item, paragraphs,source_trace)
 
     if type(item_index) is not int:
         return [f"{item_id}: 충돌 날짜의 원문 위치가 없습니다."]
@@ -342,6 +356,7 @@ def _date_candidate_errors(
     result: dict,
     document_input: dict,
     policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
+    source_trace: dict[str, int] | None = None,
 ) -> list[str]:
     fields = _require_result(result)
     paragraphs = _require_document(document_input)
@@ -374,12 +389,17 @@ def _date_candidate_errors(
                         policy == DateCandidatePolicy.REVIEW_FIRST
                         and field in {"final_deadlines", "required_actions"}
                     ),
+                    source_trace = source_trace,
                 )
                 continue
 
             # 날짜 값뿐 아니라 원문 위치도 일치해야 한다.
             # 실행사항의 due_date는 해당 실행사항의 원문 위치를 기준으로 한다.
-            item_index = _item_paragraph_index(item, paragraphs)
+            item_index = _item_paragraph_index(
+                item,
+                paragraphs,
+                source_trace=source_trace,
+            )
             quote = item.get("evidence_quote")
 
             if type(item_index) is not int or not isinstance(quote, str):
@@ -490,7 +510,11 @@ def _is_alternative_pair(text: str, name_a: str, name_b: str) -> bool:
     return False
 
 
-def _document_alternative_errors(result: dict, document_input: dict) -> list[str]:
+def _document_alternative_errors(
+    result: dict,
+    document_input: dict,
+    source_trace: dict[str, int] | None = None,
+) -> list[str]:
     """대체 관계로 보이는 서류가 그룹 없이 모두 required로 추출되었는지 검사한다.
 
     대체 그룹이 있는 경우의 연산자·required 검사는 lint_answer가 담당한다.
@@ -514,7 +538,7 @@ def _document_alternative_errors(result: dict, document_input: dict) -> list[str
             continue
 
         name = normalized.get("name")
-        index = _item_paragraph_index(item, paragraphs)
+        index = _item_paragraph_index(item, paragraphs,source_trace)
 
         if (
             not isinstance(name, str)
@@ -545,7 +569,7 @@ def _document_alternative_errors(result: dict, document_input: dict) -> list[str
     return errors
 
 
-def _document_obligation_errors(result: dict, document_input: dict) -> list[str]:
+def _document_obligation_errors(result: dict, document_input: dict, source_trace: dict[str,int] | None=None,) -> list[str]:
     """원문이 제출 의무를 부정하는데 required로 남은 서류를 찾는다. (리뷰 #2)
 
     normalizer는 이런 서류를 unknown과 검토 대상으로 바꾸므로, 여기서는
@@ -560,7 +584,7 @@ def _document_obligation_errors(result: dict, document_input: dict) -> list[str]
             continue
 
         normalized = item.get("normalized_value")
-        index = _item_paragraph_index(item, paragraphs)
+        index = _item_paragraph_index(item, paragraphs,source_trace)
 
         if (
             not isinstance(normalized, dict)
@@ -628,22 +652,59 @@ def validate_document_obligations(result: dict, document_input: dict) -> None:
     )
 
 
+
+
 def validate_grounding(
     result: dict,
     document_input: dict,
     *,
     date_candidate_policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
+    source_trace: dict[str, int] | None = None,
 ) -> None:
     """원문 근거, 날짜 후보, 대체 서류, 제출 의무의 원문 일치 오류를 모아 보고한다."""
+
+    source_errors = _source_evidence_errors(
+        result,
+        document_input,
+        source_trace=source_trace,
+    )
+
+    date_errors = _date_candidate_errors(
+        result,
+        document_input,
+        date_candidate_policy,
+        source_trace=source_trace,
+    )
+
+    alternative_errors = _document_alternative_errors(
+        result,
+        document_input,
+        source_trace,
+    )
+
+    obligation_errors = _document_obligation_errors(
+        result,
+        document_input,
+        source_trace,
+    )
+
+    conflict_errors = _conflict_dependency_errors(
+        result,
+        _require_document(document_input),
+        source_trace,
+    )
+
     _raise_if_errors(
         "근거 검증 실패:",
-        _source_evidence_errors(result, document_input)
-        + _date_candidate_errors(result, document_input, date_candidate_policy)
-        + _document_alternative_errors(result, document_input)
-        + _document_obligation_errors(result, document_input)
-        + _conflict_dependency_errors(result, _require_document(document_input)),
+        source_errors
+        + date_errors
+        + alternative_errors
+        + obligation_errors
+        + conflict_errors,
         "GROUNDING_FAILED",
     )
+
+
 
 
 def validate_cross_field_consistency(result: dict) -> None:

@@ -260,7 +260,10 @@ def validate_extraction_result(result):
             reason="SCHEMA_MISMATCH",
         )
 
-    lint_errors = lint_answer(result, enforce_current_contract=True)
+    lint_errors = lint_answer(
+        result,
+        enforce_current_contract=True,
+    )
 
     if lint_errors:
         details = "\n".join(
@@ -918,24 +921,32 @@ def _process_response(
             intermediate,
             document_input,
         )
-
         merged = None
+        source_trace: dict[str, int] = {}
+
         if hybrid:
             from ai.extraction_merger import merge_extraction
 
             merged = merge_extraction(intermediate, document_input)
             result = merged.result
+            source_trace = merged.source_trace or {}
         else:
             result = normalize_extraction(
                 intermediate,
                 document_input,
+                source_trace=source_trace,
             )
 
         validate_extraction_result(result)
-        if not hybrid:
-            validate_grounding(result, document_input)
-        validate_cross_field_consistency(result)
 
+        if not hybrid:
+            validate_grounding(
+                result,
+                document_input,
+                source_trace=source_trace,
+            )
+
+        validate_cross_field_consistency(result)
         if source_adapter is not None:
             if (
                 not isinstance(source_adapter, ExtractionInputAdapterResult)
@@ -945,7 +956,11 @@ def _process_response(
                     "응답 원문 복원 컨텍스트가 추출 입력과 일치하지 않습니다.",
                     reason="SOURCE_RESTORATION_FAILED",
                 )
-            result = restore_extraction_sources(result, source_adapter)
+            result = restore_extraction_sources(
+                result,
+                source_adapter,
+                source_trace=source_trace,
+            )
             validate_extraction_result(result)
             validate_cross_field_consistency(result)
 

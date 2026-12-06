@@ -303,11 +303,36 @@ def test_process_response_warning_does_not_print_extracted_document_name(
     secret_name = "민감한_추출_서류명_987"
     response = type("SyntheticResponse", (), {"text": "{}"})()
 
-    monkeypatch.setattr(gemini_extractor, "repair_document_quotes", lambda value, _: value)
-    monkeypatch.setattr(gemini_extractor, "normalize_extraction", lambda value, _: value)
-    monkeypatch.setattr(gemini_extractor, "validate_extraction_result", lambda _: None)
-    monkeypatch.setattr(gemini_extractor, "validate_grounding", lambda *_: None)
-    monkeypatch.setattr(gemini_extractor, "validate_cross_field_consistency", lambda _: None)
+    monkeypatch.setattr(
+        gemini_extractor,
+        "repair_document_quotes",
+        lambda value, _: value,
+    )
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "normalize_extraction",
+        lambda value, _, **kwargs: value,
+    )
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "validate_extraction_result",
+        lambda _: None,
+    )
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "validate_grounding",
+        lambda *args, **kwargs: None,
+    )
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "validate_cross_field_consistency",
+        lambda _: None,
+    )
+
     monkeypatch.setattr(
         gemini_extractor,
         "find_possible_omissions",
@@ -323,7 +348,6 @@ def test_process_response_warning_does_not_print_extracted_document_name(
     output = capsys.readouterr().out
     assert "서류 항목 1건" in output
     assert secret_name not in output
-
 
 def test_replay_cli_payload_never_claims_performance_measurement():
     payload = replay_function_paths(["missing_information"], "both")

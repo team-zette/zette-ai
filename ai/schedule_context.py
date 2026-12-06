@@ -139,6 +139,52 @@ def input_paragraph_index(
 
     return matches[0] if len(matches) == 1 else None
 
+def resolve_item_paragraph_index(
+    item: dict,
+    paragraphs: list,
+    source_trace: dict[str, int] | None = None,
+) -> int | None:
+    location = item.get("source_location")
+    quote = item.get("evidence_quote")
+    item_id = item.get("item_id")
+
+    if not isinstance(location, dict):
+        return None
+
+    # 내부 추적 정보가 있는 경우 엄격하게 검증
+    if source_trace is not None and item_id in source_trace:
+        index = source_trace[item_id]
+
+        if type(index) is not int:
+            return None
+
+        if not 0 <= index < len(paragraphs):
+            return None
+
+        paragraph = paragraphs[index]
+
+        if not isinstance(paragraph, dict):
+            return None
+
+        if paragraph.get("source_location") != location:
+            return None
+
+        if not isinstance(quote, str) or not quote.strip():
+            return None
+
+        text = paragraph.get("text")
+
+        if not isinstance(text, str) or quote not in text:
+            return None
+
+        return index
+
+    # 내부 추적 정보가 없는 경우 기존 동작 유지
+    return input_paragraph_index(
+        paragraphs,
+        location,
+        quote if isinstance(quote, str) else None,
+    )
 
 def paragraph_section(paragraphs: list, index) -> str | None:
     """문단의 source_location.section. 비어 있으면 None."""
@@ -273,16 +319,19 @@ def obligation_key(paragraphs: list, index, date_text: str | None = None) -> tup
     )
 
 
-def item_obligation_key(paragraphs: list, item: dict) -> tuple | None:
+def item_obligation_key(
+    paragraphs: list,
+    item: dict,
+    source_trace: dict[str, int] | None = None,
+) -> tuple | None:
     """출력 항목의 안전한 입력 위치와 행동 대상을 사용해 의무 키를 만든다."""
     if not isinstance(item, dict):
         return None
 
     quote = item.get("evidence_quote")
-    index = input_paragraph_index(
-        paragraphs,
-        item.get("source_location"),
-        quote if isinstance(quote, str) else None,
+
+    index = resolve_item_paragraph_index(
+        item, paragraphs, source_trace
     )
     if index is None:
         return None
