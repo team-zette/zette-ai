@@ -115,7 +115,7 @@ def _point(text: str, zone: str | None) -> tuple[str | None, str, str | None]:
         if zone is None:
             return None, "unknown", "시각의 시간대 정책 미제공"
         value = value.replace(tzinfo=timezone(timedelta(hours=9)))
-        return value.isoformat(timespec="minutes"), "minute", None
+        return value.isoformat(timespec="seconds"), "minute", None
     except ValueError:
         return None, "unknown", "달력 날짜 또는 시각 범위 오류"
 
