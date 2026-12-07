@@ -188,6 +188,27 @@ def check_document(file_path, base_url):
         print("재시도 가능:", error.get("retryable"))
         print("재업로드 필요:", error.get("requires_reupload"))
 
+    execution = result.get("execution_metadata", {})
+
+    print("\n[운영 성능 측정]")
+    print("파일 크기(bytes):", file_path.stat().st_size)
+    print("AI 전체 실행 시간(ms):", execution.get("total_duration_ms"))
+    print("Gemini 모델:", execution.get("gemini_model_id"))
+    print("Gemini 호출 횟수:", execution.get("inference_call_count"))
+    print("입력 토큰:", execution.get("input_tokens"))
+    print("사용량 측정 상태:", execution.get("usage_status"))
+
+    print("\n[단계별 처리시간]")
+
+    for stage, metrics in execution.get("stage_durations", {}).items():
+        print(
+            f"{stage}: "
+            f"{metrics.get('duration_ms', 0)}ms / "
+            f"{metrics.get('status')}"
+        )
+
+    print("\n※ 출력 토큰 및 예상 비용은 AI 서버 내부 로그에서 확인합니다.")
+
     passed = schema_valid and context_valid and time_valid
 
     print(

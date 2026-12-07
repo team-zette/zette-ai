@@ -248,23 +248,36 @@ def validate_extraction_result(result):
         key=lambda error: str(error.path),
     )
 
-    if validation_errors:
-        details = "\n".join(
-            _describe_schema_error(error)
-            for error in validation_errors[:10]
-        )
-
-        raise OutputValidationError(
-            "Gemini 응답이 JSON 스키마와 일치하지 않습니다.\n"
-            + details,
-            reason="SCHEMA_MISMATCH",
-        )
-
     lint_errors = lint_answer(
         result,
         enforce_current_contract=True,
     )
+    if validation_errors:
+        logging.warning(
+            "Schema validation failed: error_count=%d",
+            len(validation_errors),
+        )
 
+        for error in validation_errors[:10]:
+            logging.warning(
+                "Schema violation: schema_path=%s, rule=%s",
+                ".".join(map(str, error.absolute_schema_path)),
+                error.validator,
+            )
+
+            if error.context:
+                cause = best_match(error.context)
+
+                logging.warning(
+                    "Schema violation detail: schema_path=%s, rule=%s",
+                    ".".join(map(str, cause.absolute_schema_path)),
+                    cause.validator,
+                )
+
+        raise OutputValidationError(
+            "Gemini 응답이 JSON 스키마와 일치하지 않습니다.",
+            reason="SCHEMA_MISMATCH",
+        )
     if lint_errors:
         details = "\n".join(
             f"- {error}"
@@ -1195,6 +1208,11 @@ def extract_information_with_metadata(
                 debug_artifact_scope=debug_artifact_scope,
             )
         except OutputValidationError as exc:
+            logging.warning(
+                "Gemini output validation failed: reason=%s",
+                exc.reason,
+            )
+
             exc.inference_metadata = {
                 "model": selected_model,
                 "attempts": api_calls,

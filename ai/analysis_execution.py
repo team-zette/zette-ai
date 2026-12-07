@@ -395,6 +395,10 @@ def execute_document_analysis(
                 fields=fields,
                 execution_metadata=execution_metadata,
             )
+        remaining_seconds(
+            deadline,
+            return_margin_sec=effective_return_margin_sec,
+        )
         output_duration_ms = _duration_ms(stage_start)
         envelope["execution_metadata"]["stage_durations"]["output_validation"] = {
             "status": "completed",
