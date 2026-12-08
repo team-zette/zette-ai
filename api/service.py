@@ -4,7 +4,10 @@ from tempfile import TemporaryDirectory
 
 from fastapi import UploadFile
 
-
+from api.file_validation import (
+    FileFormatError,
+    validate_file_format,
+)
 SUPPORTED_EXTENSIONS = {
     ".pdf",
     ".docx",
@@ -53,6 +56,12 @@ async def save_uploaded_file(
 
     if size_bytes == 0:
         raise FileInputError("빈 파일입니다.")
+
+    try:
+        validate_file_format(file_path, extension)
+
+    except FileFormatError as exc:
+        raise FileInputError(str(exc)) from exc
 
     return {
         "file_path": str(file_path),
