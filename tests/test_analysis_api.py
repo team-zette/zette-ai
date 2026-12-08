@@ -8,7 +8,15 @@ from fastapi.testclient import TestClient
 
 from api.app import app
 import api.service as service
+import pytest
+from io import BytesIO
+from zipfile import ZipFile
 
+import socket
+import threading
+
+import httpx
+import uvicorn
 
 client = TestClient(app)
 TEST_FILE = b"%PDF-1.4 mock test document"
@@ -442,7 +450,181 @@ def test_expired_deadline(monkeypatch):
 
     assert not path.exists()
     assert not path.parent.exists()
+# 17. 실제 파일 형식과 확장자 불일치 검증
+@pytest.mark.parametrize(
+    "filename, content",
+    [
+        ("fake.pdf", b"This is a text file."),
+        ("fake.png", b"%PDF-1.4 fake image"),
+        ("fake.jpg", b"\x89PNG\r\n\x1a\n"),
+        ("fake.jpeg", b"This is not a JPEG."),
+        ("fake.hwp", b"This is not an HWP."),
+        ("fake.docx", b"This is not a DOCX."),
+    ],
+)
+def test_file_format_mismatch(
+    monkeypatch,
+    filename,
+    content,
+):
+    def forbidden_execute(**kwargs):
+        pytest.fail(
+            "잘못된 파일 형식은 AI 분석을 실행하면 안 됩니다."
+        )
 
+    monkeypatch.setattr(
+        service,
+        "execute_document_analysis",
+        forbidden_execute,
+    )
+
+    response = send_request(
+        filename=filename,
+        content=content,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "REQUEST_REJECTED"
+
+# 18. 일반 ZIP 파일의 DOCX 위조 검증
+def test_zip_disguised_as_docx(monkeypatch):
+    buffer = BytesIO()
+
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "sample.txt",
+            "This is a normal ZIP file.",
+        )
+
+    def forbidden_execute(**kwargs):
+        pytest.fail(
+            "일반 ZIP 파일은 AI 분석을 실행하면 안 됩니다."
+        )
+
+    monkeypatch.setattr(
+        service,
+        "execute_document_analysis",
+        forbidden_execute,
+    )
+
+    response = send_request(
+        filename="fake.docx",
+        content=buffer.getvalue(),
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "REQUEST_REJECTED"
+# 19. HTTP 클라이언트 Timeout 이후 작업 및 임시 파일 관리
+def test_http_timeout_and_temp_file_cleanup(monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    captured = {}
+
+    def fake_execute(**kwargs):
+        path = Path(kwargs["file_path"])
+        captured["path"] = path
+
+        started.set()
+
+        try:
+            if not release.wait(timeout=10):
+                raise RuntimeError("Test wait timeout")
+
+            assert path.exists()
+
+            return {
+                "status": "success",
+                "request_context": kwargs["request_context"],
+            }
+
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(
+        service,
+        "execute_document_analysis",
+        fake_execute,
+    )
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_level="error",
+        lifespan="off",
+    )
+
+    server = uvicorn.Server(config)
+
+    thread = threading.Thread(
+        target=server.run,
+        kwargs={"sockets": [sock]},
+        daemon=True,
+    )
+
+    thread.start()
+
+    from time import monotonic, sleep
+
+    try:
+        limit = monotonic() + 5
+
+        while not server.started:
+            if monotonic() >= limit:
+                pytest.fail("테스트 서버 실행 실패")
+            sleep(0.02)
+
+        with pytest.raises(httpx.ReadTimeout):
+            httpx.post(
+                f"http://127.0.0.1:{port}/api/v1/analyze",
+                files={
+                    "file": (
+                        "sample.pdf",
+                        TEST_FILE,
+                        "application/pdf",
+                    )
+                },
+                data={
+                    "metadata": json.dumps(make_metadata())
+                },
+                timeout=1.0,
+            )
+
+        assert started.is_set()
+        assert not finished.is_set()
+
+        path = captured["path"]
+
+        # HTTP Timeout 이후에도 실행 중인 작업의 파일 유지
+        assert path.exists()
+
+        release.set()
+
+        assert finished.wait(timeout=5)
+
+        # 작업 종료 이후 임시 파일 정리 확인
+        limit = monotonic() + 5
+
+        while path.parent.exists():
+            if monotonic() >= limit:
+                pytest.fail("임시 파일 정리 실패")
+            sleep(0.02)
+
+        assert not path.exists()
+        assert not path.parent.exists()
+
+    finally:
+        release.set()
+        server.should_exit = True
+        thread.join(timeout=10)
+        sock.close()
+# 20. 파일 크기 초과 시 임시 디렉터리 정리
 def test_oversized_upload_cleanup(monkeypatch):
     captured = {}
     original_save = service.save_uploaded_file
@@ -459,12 +641,14 @@ def test_oversized_upload_cleanup(monkeypatch):
     monkeypatch.setattr(service, "MAX_FILE_SIZE", 10)
     monkeypatch.setattr(service, "CHUNK_SIZE", 5)
 
-    response = send_request(content=b"x" * 11)
+    response = send_request(content=b"%PDF-1.4xxx")
 
     assert response.status_code == 400
     assert response.json()["code"] == "REQUEST_REJECTED"
     assert not captured["temp_dir"].exists()
 
+
+# 21. 분석 타임아웃 실패 응답 시 임시 파일 정리
 def test_execution_timeout_cleanup(monkeypatch):
     captured = {}
 
