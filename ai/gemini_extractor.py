@@ -265,14 +265,23 @@ def validate_extraction_result(result):
                 error.validator,
             )
 
-            if error.context:
-                cause = best_match(error.context)
+            pending = list(error.context)
+            logged_count = 0
+
+            while pending and logged_count < 15:
+                cause = pending.pop(0)
+
+                if cause.context:
+                    pending.extend(cause.context)
+                    continue
 
                 logging.warning(
                     "Schema violation detail: schema_path=%s, rule=%s",
                     ".".join(map(str, cause.absolute_schema_path)),
                     cause.validator,
                 )
+
+                logged_count += 1
 
         raise OutputValidationError(
             "Gemini 응답이 JSON 스키마와 일치하지 않습니다.",
