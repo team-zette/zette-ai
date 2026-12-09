@@ -859,3 +859,106 @@ def test_empty_fields_become_not_found_only_for_complete_document():
             {"fields": {field: [] for field in FIELDS}},
             incomplete,
         )
+
+
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"timezone": None},
+        {"end_iso": None},
+        {"start_iso": None},
+        {"precision": "date"},
+        {
+            "start_iso": "2027-01-15T18:00:00",
+            "end_iso": "2027-01-15T18:00:00",
+        },
+    ],
+    ids=[
+        "missing_timezone",
+        "missing_end",
+        "missing_start",
+        "wrong_precision",
+        "missing_offset",
+    ],
+)
+def test_incomplete_gemini_datetime_without_rule_candidate(
+    invalid_fields,
+):
+    quote = "Deadline: January 15, 2027 at 18:00 KST."
+    adapted = adapted_document(quote)
+
+    assert adapted.document_input["date_candidates"] == []
+
+    raw_item = present_date(0, quote, "2027-01-15")
+
+    raw_item["normalized_value"] = {
+        "date_type": "exact_datetime",
+        "start_iso": "2027-01-15T18:00:00+09:00",
+        "end_iso": "2027-01-15T18:00:00+09:00",
+        "timezone": "Asia/Seoul",
+        "precision": "minute",
+        "conflict_values": [],
+        "notes": None,
+        **invalid_fields,
+    }
+
+    merged = merge_extraction(
+        intermediate("final_deadlines", [raw_item]),
+        adapted.document_input,
+    )
+
+    validate_extraction_result(merged.result)
+
+    item = field_item(merged, "final_deadlines")
+
+    assert item["item_status"] == "present"
+    assert item["normalized_value"]["date_type"] == "ambiguous"
+    assert item["normalized_value"]["start_iso"] is None
+    assert item["normalized_value"]["end_iso"] is None
+    assert "normalization_uncertain" in item["review_reasons"]
+    assert item["evidence_quote"] == quote
+
+
+@pytest.mark.parametrize("include_defaults", [True, False])
+def test_valid_gemini_datetime_without_rule_candidate(
+    include_defaults,
+):
+    quote = "Deadline: January 15, 2027 at 18:00 KST."
+    adapted = adapted_document(quote)
+
+    assert adapted.document_input["date_candidates"] == []
+
+    raw_item = present_date(0, quote, "2027-01-15")
+
+    value = {
+        "date_type": "exact_datetime",
+        "start_iso": "2027-01-15T18:00:00+09:00",
+        "end_iso": "2027-01-15T18:00:00+09:00",
+        "timezone": "Asia/Seoul",
+        "precision": "minute",
+    }
+
+    if include_defaults:
+        value.update({
+            "conflict_values": [],
+            "notes": None,
+        })
+
+    raw_item["normalized_value"] = value
+
+    merged = merge_extraction(
+        intermediate("final_deadlines", [raw_item]),
+        adapted.document_input,
+    )
+
+    validate_extraction_result(merged.result)
+
+    item = field_item(merged, "final_deadlines")
+    normalized = item["normalized_value"]
+
+    assert item["item_status"] == "present"
+    assert normalized["date_type"] == "exact_datetime"
+    assert normalized["start_iso"] == value["start_iso"]
+    assert normalized["end_iso"] == value["end_iso"]
+    assert normalized["timezone"] == "Asia/Seoul"
+    assert "normalization_uncertain" in item["review_reasons"]

@@ -441,6 +441,27 @@ def _set_date_target(
     else:
         raw["normalized_value"] = value
 
+def _is_valid_exact_datetime(value: dict[str, Any]) -> bool:
+    """기존 날짜 스키마를 사용해 정확한 일시의 구조를 검증한다."""
+    from jsonschema import Draft202012Validator, FormatChecker
+    from ai.gemini_extractor import load_output_schema
+
+    candidate = deepcopy(value)
+
+    candidate.setdefault("conflict_values", [])
+    candidate.setdefault("notes", None)
+
+    schema = load_output_schema()
+
+    validator = Draft202012Validator(
+        {
+            "$ref": "#/$defs/legacy_definitions/date_normalized",
+            "$defs": schema["$defs"],
+        },
+        format_checker=FormatChecker(),
+    )
+
+    return validator.is_valid(candidate)
 
 def _prepare_review_first(
     intermediate: dict[str, Any],
@@ -536,11 +557,27 @@ def _prepare_review_first(
                 )
             else:
                 if _direct_date_evidence(gemini_value, quote):
-                    _add_review(
-                        raw,
-                        ["normalization_uncertain"],
-                        "직접 원문 근거는 있으나 독립 규칙 정규화 후보가 없어 확인이 필요함.",
-                    )
+                    if (
+                        gemini_value.get("date_type") == "exact_datetime"
+                        and not _is_valid_exact_datetime(gemini_value)
+                    ):
+                        _set_date_target(
+                            raw,
+                            field_name,
+                            _ambiguous_date(),
+                        )
+                        _add_review(
+                            raw,
+                            ["normalization_uncertain"],
+                            "원문 날짜 근거는 있으나 일시 정규화 구조가 "
+                            "유효하지 않아 날짜를 확정하지 않음.",
+                        )
+                    else:
+                        _add_review(
+                            raw,
+                            ["normalization_uncertain"],
+                            "직접 원문 근거는 있으나 독립 규칙 정규화 후보가 없어 확인이 필요함.",
+                        )
                 elif _base_date_evidence(gemini_value, quote):
                     _set_date_target(raw, field_name, _ambiguous_date())
                     _add_review(
