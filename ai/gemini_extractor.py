@@ -248,10 +248,6 @@ def validate_extraction_result(result):
         key=lambda error: str(error.path),
     )
 
-    lint_errors = lint_answer(
-        result,
-        enforce_current_contract=True,
-    )
     if validation_errors:
         logging.warning(
             "Schema validation failed: error_count=%d",
@@ -287,6 +283,12 @@ def validate_extraction_result(result):
             "Gemini 응답이 JSON 스키마와 일치하지 않습니다.",
             reason="SCHEMA_MISMATCH",
         )
+
+    lint_errors = lint_answer(
+        result,
+        enforce_current_contract=True,
+    )
+
     if lint_errors:
         details = "\n".join(
             f"- {error}"

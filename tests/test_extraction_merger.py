@@ -962,3 +962,67 @@ def test_valid_gemini_datetime_without_rule_candidate(
     assert normalized["end_iso"] == value["end_iso"]
     assert normalized["timezone"] == "Asia/Seoul"
     assert "normalization_uncertain" in item["review_reasons"]
+def _build_validation_order_test_result():
+    quote = "\uc2e0\uccad \ub9c8\uac10\uc740 2027-03-01\uc785\ub2c8\ub2e4."
+    adapted = adapted_document(quote)
+    raw = intermediate(
+        "final_deadlines",
+        [present_date(0, quote, "2027-03-01")],
+    )
+    return merge_extraction(raw, adapted.document_input).result
+
+
+@pytest.mark.parametrize("missing_field", ["fields", "item_status"])
+def test_schema_validation_precedes_lint(monkeypatch, missing_field):
+    from ai import gemini_extractor
+
+    result = deepcopy(_build_validation_order_test_result())
+
+    if missing_field == "fields":
+        del result["fields"]
+    else:
+        del result["fields"]["final_deadlines"][0]["item_status"]
+
+    def unexpected_lint(*args, **kwargs):
+        pytest.fail("lint_answer must not run for invalid schema")
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "lint_answer",
+        unexpected_lint,
+    )
+
+    with pytest.raises(OutputValidationError) as exc_info:
+        validate_extraction_result(result)
+
+    assert exc_info.value.reason == "SCHEMA_MISMATCH"
+
+
+def test_valid_schema_preserves_lint_failure(monkeypatch):
+    from ai import gemini_extractor
+
+    result = _build_validation_order_test_result()
+    calls = []
+
+    def failing_lint(data, *, enforce_current_contract):
+        calls.append(enforce_current_contract)
+        return ["synthetic semantic validation error"]
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "lint_answer",
+        failing_lint,
+    )
+
+    with pytest.raises(OutputValidationError) as exc_info:
+        validate_extraction_result(result)
+
+    assert exc_info.value.reason == "LINT_FAILED"
+    assert calls == [True]
+
+
+def test_valid_schema_and_lint_preserve_result():
+    result = _build_validation_order_test_result()
+
+    assert validate_extraction_result(result) == result
+
