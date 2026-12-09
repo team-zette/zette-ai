@@ -17,13 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = ROOT / "docs" / "schemas" / "legacy"
 
 SUCCESS_SCHEMA = (
-    SCHEMA_DIR / "analysis_success-0.1.1.bundle.schema.json"
+    SCHEMA_DIR / "analysis_success-0.1.2.bundle.schema.json"
 )
 
 FAILURE_SCHEMA = (
-    SCHEMA_DIR / "analysis_failure-0.1.1.schema.json"
+    SCHEMA_DIR / "analysis_failure-0.1.2.schema.json"
 )
-
 
 def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -151,7 +150,20 @@ def check_document(file_path, base_url):
         total_items = 0
         review_count = 0
         not_found_count = 0
+        print("\n[문서 표시 정보]")
+        print("문서 제목:", result.get("document_title"))
 
+        statistics = result.get(
+            "execution_metadata", {}
+        ).get("document_statistics", {})
+
+        for key in (
+            "page_count",
+            "table_count",
+            "paragraph_count",
+            "ocr_page_count",
+        ):
+            print(f"{key}: {statistics.get(key)}")
         print("\n[필드별 분석 결과]")
 
         for field_name, items in fields.items():

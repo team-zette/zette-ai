@@ -81,11 +81,15 @@ def test_analysis_success(monkeypatch):
 
         path = Path(kwargs["file_path"])
 
+        assert kwargs["deployed_contract_enabled"] is True
+        assert kwargs["current_contract_enabled"] is False
+        assert kwargs["hybrid"] is True
+
         assert path.exists()
         assert path.read_bytes() == TEST_FILE
 
         return {
-            "contract_schema_version": "0.1.1",
+            "contract_schema_version": "0.1.2",
             "result_schema_version": "1.0.0",
             "status": "success",
             "request_context": kwargs["request_context"],
@@ -106,7 +110,7 @@ def test_analysis_success(monkeypatch):
     body = response.json()
 
     assert body["status"] == "success"
-    assert body["contract_schema_version"] == "0.1.1"
+    assert body["contract_schema_version"] == "0.1.2"
     assert body["result_schema_version"] == "1.0.0"
 
     assert (
@@ -146,7 +150,7 @@ def test_analysis_failure(monkeypatch):
         captured.update(kwargs)
 
         return {
-            "contract_schema_version": "0.1.1",
+            "contract_schema_version": "0.1.2",
             "result_schema_version": "1.0.0",
             "status": "failure",
             "request_context": kwargs["request_context"],
@@ -332,7 +336,7 @@ def test_retry_request_context(monkeypatch):
         calls.append(kwargs)
 
         return {
-            "contract_schema_version": "0.1.1",
+            "contract_schema_version": "0.1.2",
             "result_schema_version": "1.0.0",
             "status": "success",
             "request_context": kwargs["request_context"],
@@ -658,7 +662,7 @@ def test_execution_timeout_cleanup(monkeypatch):
         assert Path(kwargs["file_path"]).exists()
 
         return {
-            "contract_schema_version": "0.1.1",
+            "contract_schema_version": "0.1.2",
             "result_schema_version": "1.0.0",
             "status": "failure",
             "request_context": kwargs["request_context"],

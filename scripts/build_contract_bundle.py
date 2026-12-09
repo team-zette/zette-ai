@@ -123,9 +123,13 @@ def build_bundle():
         )
     }
 
+    version = success_schema["properties"][
+    "contract_schema_version"
+    ]["const"]
+
     success_schema["$id"] = (
         "https://example.local/schemas/"
-        "analysis-success-0.1.1.bundle.json"
+        f"analysis-success-{version}.bundle.json"
     )
 
     Draft202012Validator.check_schema(success_schema)

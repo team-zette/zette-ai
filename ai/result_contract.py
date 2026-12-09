@@ -22,6 +22,8 @@ from ai.contract_schema_loader import (
     CURRENT_RESULT_SCHEMA_VERSION,
     LEGACY_CONTRACT_SCHEMA_VERSION,
     LEGACY_RESULT_SCHEMA_VERSION,
+    DEPLOYED_CONTRACT_SCHEMA_VERSION,
+    DEPLOYED_RESULT_SCHEMA_VERSION,
     ContractSchemaError,
     load_envelope_schema,
 )
@@ -395,5 +397,61 @@ def build_legacy_failure_envelope(
         "error": deepcopy(dict(error)),
         "execution_metadata": deepcopy(dict(execution_metadata)),
     }
+    validate_result_envelope(envelope)
+    return envelope
+
+
+def build_deployed_success_envelope(
+    *,
+    request_context: Mapping[str, Any],
+    file_metadata: Mapping[str, Any],
+    fields: dict[str, list[dict[str, Any]]],
+    execution_metadata: Mapping[str, Any],
+    document_title: str | None,
+    document_statistics: Mapping[str, int | None],
+) -> dict[str, Any]:
+    """0.1.2/1.0.0 배포용 성공 응답을 생성한다."""
+
+    metadata = deepcopy(dict(execution_metadata))
+    metadata["document_statistics"] = deepcopy(
+        dict(document_statistics)
+    )
+
+    envelope = {
+        "contract_schema_version": DEPLOYED_CONTRACT_SCHEMA_VERSION,
+        "result_schema_version": DEPLOYED_RESULT_SCHEMA_VERSION,
+        "status": "success",
+        "request_context": deepcopy(dict(request_context)),
+        "file": deepcopy(dict(file_metadata)),
+        "document_title": document_title,
+        "analysis_result": {
+            "fields": deepcopy(fields),
+        },
+        "execution_metadata": metadata,
+    }
+
+    validate_result_envelope(envelope)
+    return envelope
+
+
+def build_deployed_failure_envelope(
+    *,
+    request_context: Mapping[str, Any],
+    file_metadata: Mapping[str, Any],
+    error: Mapping[str, Any],
+    execution_metadata: Mapping[str, Any],
+) -> dict[str, Any]:
+    """0.1.2/1.0.0 배포용 실패 응답을 생성한다."""
+
+    envelope = {
+        "contract_schema_version": DEPLOYED_CONTRACT_SCHEMA_VERSION,
+        "result_schema_version": DEPLOYED_RESULT_SCHEMA_VERSION,
+        "status": "failure",
+        "request_context": deepcopy(dict(request_context)),
+        "file": deepcopy(dict(file_metadata)),
+        "error": deepcopy(dict(error)),
+        "execution_metadata": deepcopy(dict(execution_metadata)),
+    }
+
     validate_result_envelope(envelope)
     return envelope

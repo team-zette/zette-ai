@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,7 +24,11 @@ from ai.extraction_errors import (
     OutputValidationError,
 )
 from ai.gemini_extractor import MODEL, RETURN_MARGIN_SEC, extract_information_with_metadata
+from ai.document_title import extract_document_title
+from ai.document_statistics import build_document_statistics
 from ai.result_contract import (
+    build_deployed_success_envelope,
+    build_deployed_failure_envelope,
     build_failure_envelope,
     build_legacy_failure_envelope,
     build_legacy_success_envelope,
@@ -198,11 +203,17 @@ def _failure_envelope(
     stages: dict[str, dict[str, Any]],
     inference_metadata: Mapping[str, Any] | None = None,
     current_contract_enabled: bool,
+    deployed_contract_enabled: bool = False,
 ) -> dict[str, Any]:
     failed_stage = error["failed_stage"]
     if stages[failed_stage]["status"] == "not_started":
         stages[failed_stage] = {"status": "failed", "duration_ms": 0}
-    builder = build_failure_envelope if current_contract_enabled else build_legacy_failure_envelope
+    if current_contract_enabled:
+        builder = build_failure_envelope
+    elif deployed_contract_enabled:
+        builder = build_deployed_failure_envelope
+    else:
+        builder = build_legacy_failure_envelope
     return builder(
         request_context=request_context,
         file_metadata=file_metadata,
@@ -231,6 +242,7 @@ def execute_document_analysis(
     hybrid: bool = False,
     model_id: str | None = None,
     current_contract_enabled: bool = False,
+    deployed_contract_enabled: bool = False,
 ) -> dict[str, Any]:
     """현재 구현 범위의 동기 실행 경로를 성공 또는 실패 봉투로 반환한다.
 
@@ -251,6 +263,11 @@ def execute_document_analysis(
     try:
         if type(current_contract_enabled) is not bool:
             raise ExtractionInputError("current_contract_enabled는 불리언이어야 합니다.")
+        if type(deployed_contract_enabled) is not bool:
+            raise ExtractionInputError("Invalid deployed contract flag.")
+        if current_contract_enabled and deployed_contract_enabled:
+            raise ExtractionInputError("Conflicting contract flags.")
+
         effective_config = replace(
             input_config,
             partial_coverage_contract_enabled=(
@@ -302,6 +319,7 @@ def execute_document_analysis(
                 started_monotonic=started_monotonic,
                 stages=stages,
                 current_contract_enabled=current_contract_enabled,
+                deployed_contract_enabled=deployed_contract_enabled,
             )
         ocr_attempted, ocr_duration_ms = _ocr_measurement(parsed)
         ocr_duration_ms = min(ocr_duration_ms, stages["parsing"]["duration_ms"])
@@ -315,6 +333,7 @@ def execute_document_analysis(
                 started_monotonic=started_monotonic,
                 stages=stages,
                 current_contract_enabled=current_contract_enabled,
+                deployed_contract_enabled=deployed_contract_enabled,
             )
         if ocr_attempted:
             stages["ocr"] = {"status": "completed", "duration_ms": ocr_duration_ms}
@@ -324,8 +343,9 @@ def execute_document_analysis(
         current_stage = "preprocessing"
         stage_start = perf_counter()
         remaining_seconds(deadline, return_margin_sec=effective_return_margin_sec)
+        common_document = build_common_document(parsed)
         adapted = adapt_extraction_input(
-            build_common_document(parsed),
+            common_document,
             document_id=document_id,
             config=replace(effective_config, deadline_exceeded=False),
         )
@@ -343,6 +363,7 @@ def execute_document_analysis(
                 started_monotonic=started_monotonic,
                 stages=stages,
                 current_contract_enabled=current_contract_enabled,
+                deployed_contract_enabled=deployed_contract_enabled,
             )
 
         remaining_seconds(deadline, return_margin_sec=effective_return_margin_sec)
@@ -388,6 +409,55 @@ def execute_document_analysis(
                 review_sources=collect_verified_review_sources({"fields": fields}, adapted),
                 execution_metadata=execution_metadata,
             )
+        elif deployed_contract_enabled:
+            document_title = None
+            document_statistics = {
+                "page_count": None,
+                "table_count": None,
+                "paragraph_count": None,
+                "ocr_page_count": None,
+            }
+
+            try:
+                candidate = extract_document_title(common_document)
+                if (
+                    isinstance(candidate, str)
+                    and candidate.strip()
+                    and len(candidate) <= 255
+                ):
+                    document_title = candidate.strip()
+            except Exception as exc:
+                logging.warning(
+                    "Document title extraction failed: %s",
+                    type(exc).__name__,
+                )
+
+            try:
+                candidate_statistics = build_document_statistics(
+                    parsed,
+                    adapted.document_input,
+                )
+
+                if isinstance(candidate_statistics, Mapping):
+                    for key in document_statistics:
+                        value = candidate_statistics.get(key)
+
+                        if type(value) is int and value >= 0:
+                            document_statistics[key] = value
+            except Exception as exc:
+                logging.warning(
+                    "Document statistics failed: %s",
+                    type(exc).__name__,
+                )
+
+            envelope = build_deployed_success_envelope(
+                request_context=request_context,
+                file_metadata=file_metadata,
+                fields=fields,
+                execution_metadata=execution_metadata,
+                document_title=document_title,
+                document_statistics=document_statistics,
+            )
         else:
             envelope = build_legacy_success_envelope(
                 request_context=request_context,
@@ -428,4 +498,5 @@ def execute_document_analysis(
             stages=stages,
             inference_metadata=inference_metadata,
             current_contract_enabled=current_contract_enabled,
+            deployed_contract_enabled=deployed_contract_enabled,
         )

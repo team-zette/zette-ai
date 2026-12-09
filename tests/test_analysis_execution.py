@@ -519,3 +519,232 @@ def test_output_validation_timeout_keeps_inference_metadata(monkeypatch):
     assert result["execution_metadata"]["inference_call_count"] == 1
     assert result["execution_metadata"]["input_tokens"] == 17
     assert "analysis_result" not in result
+def test_execution_builds_deployed_success_envelope(monkeypatch):
+    parsed = _parsed_success()
+    parsed["result"]["blocks"][0]["text"] = (
+        "2027년 장학금 신청 안내"
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: parsed,
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 1},
+        }
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="deployed-test-001",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "success"
+    assert result["contract_schema_version"] == "0.1.2"
+    assert result["result_schema_version"] == "1.0.0"
+
+    assert result["document_title"] == "2027년 장학금 신청 안내"
+
+    statistics = result["execution_metadata"]["document_statistics"]
+
+    assert statistics["page_count"] is None
+    assert statistics["table_count"] is None
+    assert statistics["paragraph_count"] == 1
+    assert statistics["ocr_page_count"] == 0
+
+    assert set(result["analysis_result"]) == {"fields"}
+
+
+def test_execution_builds_deployed_failure_envelope(monkeypatch):
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: {
+            "status": "failure",
+            "error": {"code": "OCR_FAILED"},
+        },
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="deployed-test-002",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "failure"
+    assert result["contract_schema_version"] == "0.1.2"
+    assert result["result_schema_version"] == "1.0.0"
+    assert result["error"]["code"] == "OCR_FAILED"
+
+    assert "analysis_result" not in result
+    assert "document_title" not in result
+    assert "document_statistics" not in result["execution_metadata"]
+@pytest.mark.parametrize("failure_target", ["title", "statistics", "both"])
+def test_deployed_metadata_failure_preserves_success(
+    monkeypatch,
+    failure_target,
+):
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: _parsed_success(),
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 1},
+        }
+
+    def fail_metadata(*args, **kwargs):
+        raise RuntimeError("Synthetic metadata failure")
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    if failure_target in {"title", "both"}:
+        monkeypatch.setattr(
+            analysis_execution,
+            "extract_document_title",
+            fail_metadata,
+        )
+
+    if failure_target in {"statistics", "both"}:
+        monkeypatch.setattr(
+            analysis_execution,
+            "build_document_statistics",
+            fail_metadata,
+        )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="metadata-failure-test",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "success"
+    assert result["contract_schema_version"] == "0.1.2"
+    assert set(result["analysis_result"]["fields"]) == set(FIELDS)
+
+    if failure_target in {"title", "both"}:
+        assert result["document_title"] is None
+
+    statistics = result["execution_metadata"]["document_statistics"]
+
+    if failure_target in {"statistics", "both"}:
+        assert statistics == {
+            "page_count": None,
+            "table_count": None,
+            "paragraph_count": None,
+            "ocr_page_count": None,
+        }
+    else:
+        assert statistics["paragraph_count"] == 1
+        assert statistics["ocr_page_count"] == 0
+
+def test_deployed_invalid_metadata_preserves_success(monkeypatch):
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: _parsed_success(),
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 1},
+        }
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_document_title",
+        lambda *_args: 123,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "build_document_statistics",
+        lambda *_args: {
+            "page_count": -1,
+            "table_count": "invalid",
+            "paragraph_count": 3,
+            "ocr_page_count": True,
+        },
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="invalid-metadata-test",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "success"
+    assert result["document_title"] is None
+
+    assert result["execution_metadata"]["document_statistics"] == {
+        "page_count": None,
+        "table_count": None,
+        "paragraph_count": 3,
+        "ocr_page_count": None,
+    }
