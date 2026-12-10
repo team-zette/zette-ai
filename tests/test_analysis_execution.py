@@ -443,3 +443,79 @@ def test_output_validation_failure_keeps_completed_inference_metadata(monkeypatc
     assert stages["output_validation"]["status"] == "failed"
     assert result["execution_metadata"]["inference_call_count"] == 1
     assert "analysis_result" not in result
+
+def test_output_validation_timeout_keeps_inference_metadata(monkeypatch):
+    validation_completed = False
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: _parsed_success(),
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 17},
+        }
+
+    original_build = analysis_execution.build_legacy_success_envelope
+
+    def tracked_build(**kwargs):
+        nonlocal validation_completed
+
+        envelope = original_build(**kwargs)
+        validation_completed = True
+
+        return envelope
+
+    def check_deadline(*_args, **_kwargs):
+        if validation_completed:
+            raise ParserTimeoutError("synthetic deadline")
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "build_legacy_success_envelope",
+        tracked_build,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "remaining_seconds",
+        check_deadline,
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="backend-owned-notice.hwp",
+        document_id="run-output-timeout",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+    )
+
+    stages = result["execution_metadata"]["stage_durations"]
+
+    assert validation_completed is True
+    assert result["status"] == "failure"
+    assert result["error"]["code"] == "EXECUTION_TIMEOUT"
+    assert result["error"]["failed_stage"] == "output_validation"
+    assert stages["inference"]["status"] == "completed"
+    assert stages["output_validation"]["status"] == "failed"
+    assert result["execution_metadata"]["inference_call_count"] == 1
+    assert result["execution_metadata"]["input_tokens"] == 17
+    assert "analysis_result" not in result

@@ -624,3 +624,63 @@ def test_http_timeout_and_temp_file_cleanup(monkeypatch):
         server.should_exit = True
         thread.join(timeout=10)
         sock.close()
+# 20. 파일 크기 초과 시 임시 디렉터리 정리
+def test_oversized_upload_cleanup(monkeypatch):
+    captured = {}
+    original_save = service.save_uploaded_file
+
+    async def tracked_save(file, temp_dir):
+        captured["temp_dir"] = Path(temp_dir)
+        return await original_save(file, temp_dir)
+
+    monkeypatch.setattr(
+        service,
+        "save_uploaded_file",
+        tracked_save,
+    )
+    monkeypatch.setattr(service, "MAX_FILE_SIZE", 10)
+    monkeypatch.setattr(service, "CHUNK_SIZE", 5)
+
+    response = send_request(content=b"%PDF-1.4xxx")
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "REQUEST_REJECTED"
+    assert not captured["temp_dir"].exists()
+
+
+# 21. 분석 타임아웃 실패 응답 시 임시 파일 정리
+def test_execution_timeout_cleanup(monkeypatch):
+    captured = {}
+
+    def fake_execute(**kwargs):
+        captured.update(kwargs)
+
+        assert Path(kwargs["file_path"]).exists()
+
+        return {
+            "contract_schema_version": "0.1.1",
+            "result_schema_version": "1.0.0",
+            "status": "failure",
+            "request_context": kwargs["request_context"],
+            "error": {
+                "code": "EXECUTION_TIMEOUT",
+                "retryable": False,
+            },
+        }
+
+    monkeypatch.setattr(
+        service,
+        "execute_document_analysis",
+        fake_execute,
+    )
+
+    response = send_request()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "failure"
+    assert response.json()["error"]["code"] == "EXECUTION_TIMEOUT"
+
+    path = Path(captured["file_path"])
+
+    assert not path.exists()
+    assert not path.parent.exists()

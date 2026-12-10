@@ -249,14 +249,38 @@ def validate_extraction_result(result):
     )
 
     if validation_errors:
-        details = "\n".join(
-            _describe_schema_error(error)
-            for error in validation_errors[:10]
+        logging.warning(
+            "Schema validation failed: error_count=%d",
+            len(validation_errors),
         )
 
+        for error in validation_errors[:10]:
+            logging.warning(
+                "Schema violation: schema_path=%s, rule=%s",
+                ".".join(map(str, error.absolute_schema_path)),
+                error.validator,
+            )
+
+            pending = list(error.context)
+            logged_count = 0
+
+            while pending and logged_count < 15:
+                cause = pending.pop(0)
+
+                if cause.context:
+                    pending.extend(cause.context)
+                    continue
+
+                logging.warning(
+                    "Schema violation detail: schema_path=%s, rule=%s",
+                    ".".join(map(str, cause.absolute_schema_path)),
+                    cause.validator,
+                )
+
+                logged_count += 1
+
         raise OutputValidationError(
-            "Gemini 응답이 JSON 스키마와 일치하지 않습니다.\n"
-            + details,
+            "Gemini 응답이 JSON 스키마와 일치하지 않습니다.",
             reason="SCHEMA_MISMATCH",
         )
 
@@ -1195,6 +1219,11 @@ def extract_information_with_metadata(
                 debug_artifact_scope=debug_artifact_scope,
             )
         except OutputValidationError as exc:
+            logging.warning(
+                "Gemini output validation failed: reason=%s",
+                exc.reason,
+            )
+
             exc.inference_metadata = {
                 "model": selected_model,
                 "attempts": api_calls,
