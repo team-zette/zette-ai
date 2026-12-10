@@ -18,9 +18,13 @@ CURRENT_RESULT_SCHEMA_VERSION = "1.1.0"
 LEGACY_CONTRACT_SCHEMA_VERSION = "0.1.1"
 LEGACY_RESULT_SCHEMA_VERSION = "1.0.0"
 
+DEPLOYED_CONTRACT_SCHEMA_VERSION = "0.1.2"
+DEPLOYED_RESULT_SCHEMA_VERSION = "1.0.0"
+
 
 class ContractSchemaError(ValueError):
     """지원하지 않는 계약 조합 또는 스키마 파일 오류."""
+
 
 
 def envelope_schema_path(
@@ -29,19 +33,40 @@ def envelope_schema_path(
     status: str,
 ) -> Path:
     """버전과 결과 상태에 대응하는 불변 봉투 스키마 경로를 반환한다."""
+
     if status not in {"success", "failure"}:
-        raise ContractSchemaError("결과 상태는 success 또는 failure여야 합니다.")
+        raise ContractSchemaError(
+            "결과 상태는 success 또는 failure여야 합니다."
+        )
+
     if (
         contract_schema_version == CURRENT_CONTRACT_SCHEMA_VERSION
         and result_schema_version == CURRENT_RESULT_SCHEMA_VERSION
     ):
         return ROOT / "docs" / "schemas" / f"analysis_{status}.schema.json"
+
     if (
         contract_schema_version == LEGACY_CONTRACT_SCHEMA_VERSION
         and result_schema_version == LEGACY_RESULT_SCHEMA_VERSION
     ):
-        return ROOT / "docs" / "schemas" / "legacy" / f"analysis_{status}-0.1.1.schema.json"
-    raise ContractSchemaError("지원하지 않는 결과 계약 버전 조합입니다.")
+        return (
+            ROOT / "docs" / "schemas" / "legacy"
+            / f"analysis_{status}-0.1.1.schema.json"
+        )
+
+    if (
+        contract_schema_version == DEPLOYED_CONTRACT_SCHEMA_VERSION
+        and result_schema_version == DEPLOYED_RESULT_SCHEMA_VERSION
+    ):
+        return (
+            ROOT / "docs" / "schemas" / "legacy"
+            / f"analysis_{status}-0.1.2.schema.json"
+        )
+
+    raise ContractSchemaError(
+        "지원하지 않는 결과 계약 버전 조합입니다."
+    )
+
 
 
 def load_envelope_schema(

@@ -146,6 +146,7 @@ async def analyze_uploaded_file(
             deadline_at=metadata.deadline_at,
             hybrid=True,
             current_contract_enabled=False,
+            deployed_contract_enabled=True,
         )
 
         return result
