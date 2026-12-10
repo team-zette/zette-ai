@@ -961,34 +961,68 @@ def _restore_text(
     adapted: ExtractionInputAdapterResult,
     source_location: dict[str, Any],
     value: str,
+    *,
+    input_index: int | None = None,
 ) -> dict[str, Any]:
-    """같은 입력 위치의 모든 문자열 일치를 복원하고 결과가 하나인지 확인한다."""
+    """검증된 입력 문단의 문자열을 원문으로 복원한다.
+
+    입력 문단 번호가 없으면 기존 전체 위치 탐색을 수행한다.
+    동일 문단 안에서 복수 원문 위치가 확인되면 복원을 거부한다.
+    """
+    paragraphs = adapted.document_input["paragraphs"]
+
+    if input_index is not None:
+        if type(input_index) is not int or not 0 <= input_index < len(paragraphs):
+            raise SourceRestorationError(
+                "유효하지 않은 입력 문단 번호입니다."
+            )
+
     recoveries: list[dict[str, Any]] = []
-    for index, paragraph in enumerate(adapted.document_input["paragraphs"]):
+
+    for index, paragraph in enumerate(paragraphs):
+        if input_index is not None and index != input_index:
+            continue
+
         if paragraph.get("source_location") != source_location:
             continue
+
         text = paragraph["text"]
         cursor = 0
+
         while True:
             start = text.find(value, cursor)
+
             if start < 0:
                 break
+
             recoveries.append(
-                _recover_input_selection(adapted, index, start, start + len(value))
+                _recover_input_selection(
+                    adapted,
+                    index,
+                    start,
+                    start + len(value),
+                )
             )
-            cursor = start + max(1, len(value))
-    if not recoveries or any(recovery != recoveries[0] for recovery in recoveries[1:]):
+
+            cursor = start + 1
+
+    if not recoveries or any(
+        recovery != recoveries[0]
+        for recovery in recoveries[1:]
+    ):
         raise SourceRestorationError(
             "정제 인용을 하나의 원문 인용과 위치로 확정할 수 없습니다."
         )
-    return recoveries[0]
 
+    return recoveries[0]
 
 def _restore_value_in_quote(
     adapted: ExtractionInputAdapterResult,
     quote_recovery: dict[str, Any],
     quote: str,
     value: str,
+    *,
+    input_index: int | None = None,
 ) -> dict[str, Any]:
     """검증된 인용 범위 안에서 유일한 값만 원문 위치로 복원한다."""
     quote_range = quote_recovery.get("raw_range")
@@ -1031,11 +1065,15 @@ def _restore_value_in_quote(
             ):
                 return False
         return True
-
     candidates: list[dict[str, Any]] = []
+
     for index, paragraph in enumerate(adapted.document_input["paragraphs"]):
+        if input_index is not None and index != input_index:
+            continue
+
         if paragraph.get("source_location") != quote_recovery.get("source_location"):
             continue
+
         text = paragraph["text"]
         quote_starts = [m for m in range(len(text)) if text.startswith(quote, m)]
         for quote_start in quote_starts:
@@ -1057,42 +1095,79 @@ def _restore_value_in_quote(
 def restore_extraction_sources(
     result: dict[str, Any],
     adapted: ExtractionInputAdapterResult,
+    *,
+    source_trace: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """정규화 결과의 정제 인용·값·위치를 보존 원문 기준으로 복원한다.
 
     입력 객체는 변경하지 않는다. 복원할 수 없는 인용이나 복수 위치는 검토 표시를
     붙인 성공값으로 만들지 않고 ``SourceRestorationError``로 거부한다.
     """
+    from ai.schedule_context import resolve_item_paragraph_index
+
     if adapted.status != "ready" or adapted.document_input.get("document_complete") is not True:
         raise SourceRestorationError("완전한 추출 입력만 결과 원문 복원에 사용할 수 있습니다.")
+
     if not isinstance(result, dict) or not isinstance(result.get("fields"), dict):
         raise SourceRestorationError("복원할 추출 fields 객체가 필요합니다.")
+
     restored = deepcopy(result)
+
     for items in restored["fields"].values():
         if not isinstance(items, list):
             raise SourceRestorationError("추출 필드는 항목 배열이어야 합니다.")
+
         for item in items:
             if item.get("item_status") in {
                 "not_found", "not_applicable", "unverified",
             }:
                 continue
+
             quote = item.get("evidence_quote")
             location = item.get("source_location")
+
             if not isinstance(quote, str) or not quote or not isinstance(location, dict):
                 raise SourceRestorationError("근거 인용과 입력 원문 위치가 필요합니다.")
-            evidence = _restore_text(adapted, location, quote)
+
+            # 내부 문단 추적 정보 검증
+            index = None
+
+            if source_trace is not None:
+                index = resolve_item_paragraph_index(
+                    item,
+                    adapted.document_input["paragraphs"],
+                    source_trace,
+                )
+
+                if index is None:
+                    raise SourceRestorationError(
+                        "입력 문단 추적 정보를 검증할 수 없습니다."
+                    )
+
+            evidence = _restore_text(
+                adapted,
+                location,
+                quote,
+                input_index=index,
+            )
             item["evidence_quote"] = evidence["evidence_quote"]
             item["source_location"] = evidence["source_location"]
 
             source_value = item.get("source_value")
+
             if isinstance(source_value, str) and source_value:
                 value_recovery = _restore_value_in_quote(
-                    adapted, evidence, quote, source_value
+                    adapted,
+                    evidence,
+                    quote,
+                    source_value,
+                    input_index=index,
                 )
                 item["source_value"] = value_recovery["evidence_quote"]
 
             review = _merge_review(item, evidence)
             item.update(review)
+
     return restored
 
 

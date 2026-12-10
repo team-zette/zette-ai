@@ -951,6 +951,14 @@ def test_restore_rejects_duplicate_quote_with_ambiguous_original_position():
 
     with pytest.raises(SourceRestorationError):
         restore_extraction_sources(result, adapted)
+        result["fields"]["eligibility_conditions"][0]["item_id"] = "EL-001"
+
+    with pytest.raises(SourceRestorationError):
+        restore_extraction_sources(
+            result,
+            adapted,
+            source_trace={"EL-001": 0},
+        )
 
 
 def test_restore_pdf_multisource_quote_with_value_in_single_source_part():

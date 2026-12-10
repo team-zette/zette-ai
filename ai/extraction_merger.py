@@ -86,6 +86,7 @@ class HybridMergeResult:
 
     result: dict[str, Any]
     merge_trace: dict[str, Any]
+    source_trace: dict[str, int] | None = None
 
 
 def _candidate_indices(candidate: dict[str, Any], paragraphs: list[dict]) -> tuple[int, ...]:
@@ -571,21 +572,19 @@ def _prepare_review_first(
 
 
 def _input_index(item: dict[str, Any], paragraphs: list[dict]) -> int | None:
+    from ai.schedule_context import input_paragraph_index
+
     location = item.get("source_location")
     quote = item.get("evidence_quote")
-    matches = [
-        index
-        for index, paragraph in enumerate(paragraphs)
-        if isinstance(paragraph, dict)
-        and paragraph.get("source_location") == location
-        and isinstance(quote, str)
-        and contains_text(paragraph.get("text", ""), quote)
-    ]
-    if matches:
-        return matches[0]
-    index = location.get("paragraph_index") if isinstance(location, dict) else None
-    return index if type(index) is int and 0 <= index < len(paragraphs) else None
 
+    if not isinstance(location, dict) or not isinstance(quote, str):
+        return None
+
+    return input_paragraph_index(
+        paragraphs,
+        location,
+        quote,
+    )
 
 def _candidate_id(candidate: dict[str, Any]) -> str | None:
     value = candidate.get("candidate_id")
@@ -757,19 +756,24 @@ def merge_extraction(
 ) -> HybridMergeResult:
     """Gemini 중간값과 규칙 후보를 결합하고 응답 밖 추적을 반환한다."""
     prepared = _prepare_review_first(intermediate, document_input)
+
+    source_trace: dict[str, int] = {}
+
     result = normalize_extraction(
         prepared,
         document_input,
         date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
+        source_trace=source_trace,
     )
     # 순환 import를 피하면서 기존 Gemini 성공 경로와 동일한 스키마·lint를 재사용한다.
     from ai.gemini_extractor import validate_extraction_result
 
     validate_extraction_result(result)
     validate_grounding(
-        result,
-        document_input,
-        date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
+    result,
+    document_input,
+    date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
+    source_trace=source_trace,
     )
     validate_cross_field_consistency(result)
     return HybridMergeResult(
@@ -779,4 +783,6 @@ def merge_extraction(
             "date_candidate_policy": DateCandidatePolicy.REVIEW_FIRST.value,
             "records": _trace_records(intermediate, result, document_input),
         },
+        source_trace=source_trace,
+
     )

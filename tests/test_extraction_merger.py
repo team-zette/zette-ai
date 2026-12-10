@@ -134,8 +134,8 @@ def test_korean_datetime_evidence_for_same_obligation_becomes_real_conflict():
     for item in merged.result["fields"]["final_deadlines"]:
         assert item["normalized_value"]["date_type"] == "conflict"
         assert item["normalized_value"]["conflict_values"] == [
-            "2027-05-10T17:00+09:00",
-            "2027-05-11T18:00+09:00",
+            "2027-05-10T17:00:00+09:00",
+            "2027-05-11T18:00:00+09:00",
         ]
     restored = restore_extraction_sources(merged.result, adapted)
     review_sources = collect_verified_review_sources(restored, adapted)
