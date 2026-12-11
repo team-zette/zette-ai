@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+from pathlib import Path
 
 import pytest
 
@@ -30,6 +31,7 @@ from extraction import (
 )
 from ai.result_contract import build_review_evidence, validate_analysis_result_semantics
 from preprocessing import build_common_document
+from parser.document_parser import parse_document
 
 
 def adapted_document(*texts: str):
@@ -95,6 +97,201 @@ def trace_item(merged, field_name: str, number: int = 0) -> dict:
     )
 
 
+def _grounded_item(index, quote, **value):
+    if "action" in value:
+        value.setdefault("timing_relation", "unknown")
+    return {
+        "item_status": "present", "paragraph_index": index,
+        "source_value": quote, "evidence_quote": quote,
+        "normalized_value": value, "review_reasons": [], "review_note": None,
+    }
+
+
+@pytest.mark.parametrize("quote,attribute,value,review", [
+    ("aH 3.5 Olat", "학점", "3.5", True),
+    pytest.param("aH 3.5 Olat", "성적", "3.5", True, id="job-2025"),
+    ("평 균 평 점 3.5/4.5 이 상", "평균 평점", "3.5", False),
+    ("≥ 3.5", "GPA", "3.5", False),
+    ("3.5 이하", "학점", "3.5", True),
+    pytest.param("성적 90점 이상", "성적", "90", False, id="supported-grade"),
+    ("90", "백분율", "90", False),
+])
+def test_image_gpa_threshold_needs_comparison_evidence(quote, attribute, value, review):
+    source = {"status": "success", "file_type": "image", "result": {
+        "coordinate_system": {"width": 1191, "height": 1984, "unit": "pixel", "space": "original_image"},
+        "blocks": [{"text": quote, "bbox": [895, 1318, 1072, 1342]}],
+    }}
+    adapted = adapt_extraction_input(build_common_document(source), document_id="image-gpa",
+                                  config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF))
+    normalized = dict(subject="학생", attribute=attribute, comparator="at_least", value=value,
+                      unit=None, condition=None, exceptions=[])
+    raw = _grounded_item(0, quote, **normalized)
+    merged = merge_extraction(intermediate("eligibility_conditions", [raw]), adapted.document_input)
+    restored = restore_extraction_sources(merged.result, adapted, source_trace=merged.source_trace)
+    [item] = restored["fields"]["eligibility_conditions"]
+    assert item["evidence_quote"] == item["source_value"] == quote
+    assert item["item_status"] == "present"
+    assert item["normalized_value"] == normalized
+    assert item["source_location"]["locator_type"] == "image_region"
+    assert item["source_location"]["image_region"] == {
+        "x": 895, "y": 1318, "width": 177, "height": 24, "unit": "pixel",
+    }
+    assert item["review_required"] is review
+    assert item["review_reasons"] == (["normalization_uncertain"] if review else [])
+
+
+def _step3_notice(filename):
+    path = Path(__file__).resolve().parents[1] / "samples" / filename
+    return adapt_extraction_input(build_common_document(parse_document(str(path))),
+                                  document_id="step3-offline", config=ExtractionInputConfig(budget=100_000, measure=len))
+
+
+def test_step3_docx_generic_submission_does_not_duplicate_specific_form():
+    adapted = _step3_notice("test.docx")
+    doc = adapted.document_input
+    def index_of(text):
+        return next(i for i, p in enumerate(doc["paragraphs"]) if text in p["text"])
+
+    form = "고속도로 장학금 신청서"
+    action = "신청서 제출"
+    payload = intermediate("required_documents", [_grounded_item(index_of(form), form, name=form, requiredness="required")])
+    payload["fields"]["required_actions"] = [_grounded_item(index_of("4. 신청서 제출"), action, action=action, mandatory=True)]
+    merged = merge_extraction(payload, doc)
+    restored = restore_extraction_sources(merged.result, adapted, source_trace=merged.source_trace)
+    assert [item["normalized_value"]["name"] for item in restored["fields"]["required_documents"]] == [form]
+    assert restored["fields"]["required_actions"][0]["evidence_quote"] == action
+    assert restored["fields"]["required_actions"][0]["normalized_value"]["due_date"] is None
+
+
+def test_step3_hwp_explicit_steps_use_original_quotations_and_no_dates():
+    adapted = _step3_notice("test_notice.hwp")
+    doc = adapted.document_input
+    online = "3. 신청방법: 재단 홈페이지 온라인 신청"
+    index = next(i for i, p in enumerate(doc["paragraphs"]) if p["text"] == online)
+    payload = intermediate("required_actions", [_grounded_item(index, online, action="온라인 신청", mandatory=True)])
+    merged = merge_extraction(payload, doc)
+    restored = restore_extraction_sources(merged.result, adapted, source_trace=merged.source_trace)
+    actions = restored["fields"]["required_actions"]
+    assert [item["item_status"] for item in restored["fields"]["required_documents"]] == ["not_found"]
+    assert [item["normalized_value"]["action"] for item in actions] == [
+        "온라인 신청", "온라인 신청서 작성", "신청인 동의", "필수 제출서류(PDF, 스캔본 등) 업로드", "최종 제출",
+    ]
+    for item in actions[1:]:
+        assert item["normalized_value"]["due_date"] is None
+        assert item["normalized_value"]["action"] == item["evidence_quote"]
+        assert item["source_location"]["section"] == "Section0"
+        assert item["source_location"]["paragraph_index"] is not None
+    payload["fields"]["required_actions"].append(_grounded_item(
+        merged.source_trace[actions[1]["item_id"]], "온라인 신청서 작성", action="신청서 작성", mandatory=True,
+    ))
+    assert len(merge_extraction(payload, doc).result["fields"]["required_actions"]) == 5
+
+
+def test_document_dedup_preserves_different_obligations():
+    quote = "재학증명서"
+    doc = adapted_document(quote, f"다른 모집 유형: {quote}").document_input
+    required = _grounded_item(0, quote, name=quote, requiredness="required")
+    result = merge_extraction(intermediate("required_documents", [
+        required, deepcopy(required),
+        _grounded_item(0, quote, name=quote, requiredness="optional"),
+        _grounded_item(0, quote, name=quote, requiredness="conditional", condition="해당자"),
+        _grounded_item(1, quote, name=quote, requiredness="required"),
+    ]), doc)
+    assert [item["normalized_value"]["requiredness"] for item in result.result["fields"]["required_documents"]] == [
+        "required", "optional", "conditional", "required",
+    ]
+
+
+def test_step3_docx_same_family_form_keeps_distinct_alternative_groups():
+    doc = _step3_notice("test.docx").document_input
+    entries = []
+    for number, (condition, alternative) in enumerate([
+        ("사망", "제적등본"), ("장애", "주민등록등본"),
+    ], 1):
+        index = next(i for i, p in enumerate(doc["paragraphs"])
+                     if f"({condition}) 가족관계증명서 또는 {alternative}" in p["text"])
+        group = f"ALT-{number}"
+        for option, name in enumerate(["가족관계증명서", alternative], 1):
+            bundle = f"{group}-B{option}"
+            entries.append(_grounded_item(index, name, name=name, requiredness="conditional",
+                condition=condition, alternative_group_id=group, alternative_bundle_id=bundle,
+                alternative_clause_id=f"{bundle}-C1", alternative_set_operator="any_of",
+                bundle_operator="all_of", clause_operator="all_of"))
+    result = merge_extraction(intermediate("required_documents", [*entries, deepcopy(entries[0])]), doc)
+    kept = [item["normalized_value"] for item in result.result["fields"]["required_documents"]]
+    assert [(item["condition"], item["name"]) for item in kept] == [
+        ("사망", "가족관계증명서"), ("사망", "제적등본"),
+        ("장애", "가족관계증명서"), ("장애", "주민등록등본"),
+    ]
+
+
+@pytest.mark.parametrize("filename,quote,start,end,expected_review", [
+    ("test_notice.hwp", "2026. 8. 3.(월) 10:00~8. 10.(월) 15:00 까지",
+     "2026-08-03T10:00:00+09:00", "2026-08-10T15:00:00+09:00", False),
+    ("test.docx", "2026.9.14(월) ～ 10.11(금)", "2026-09-14", "2026-10-11", True),
+])
+def test_real_notice_date_range_and_deadline(filename, quote, start, end, expected_review):
+    root = Path(__file__).resolve().parents[1]
+    adapted = adapt_extraction_input(
+        build_common_document(parse_document(str(root / "samples" / filename))),
+        document_id="offline-date-regression",
+        config=ExtractionInputConfig(budget=100_000, measure=len),
+    )
+    doc = adapted.document_input
+    index, = [p["input_index"] for p in doc["paragraphs"] if quote in p["text"]]
+    period = present_date(index, quote, start)
+    point = present_date(index, quote, end)
+    period["normalized_value"].update(date_type="date_range", end_iso=end)
+    if "T" in end:
+        for item in (period, point):
+            item["normalized_value"].update(precision="minute", timezone="Asia/Seoul")
+        point["normalized_value"]["date_type"] = "exact_datetime"
+    payload = intermediate("periods", [period])
+    payload["fields"]["final_deadlines"] = [point]
+    merged = merge_extraction(payload, doc)
+    restored = restore_extraction_sources(merged.result, adapted, source_trace=merged.source_trace)
+    for field in ("periods", "final_deadlines"):
+        item, = restored["fields"][field]
+        assert item["evidence_quote"] == quote
+        assert item["source_location"]["paragraph_index"] is not None
+        assert item["review_required"] is expected_review
+        assert item["normalized_value"]["end_iso"] == (None if expected_review else end)
+        if expected_review:
+            assert "날짜와 요일 불일치" in item["review_note"]
+            assert item["normalized_value"]["timezone"] is None
+    deadline, = restored["fields"]["final_deadlines"]
+    if expected_review:
+        assert "소인분까지" in deadline["normalized_value"]["notes"]
+    else:
+        assert deadline["normalized_value"]["start_iso"] == end
+
+
+def test_range_end_does_not_select_between_competing_ranges():
+    text = "접수 2026.8.3~8.10., 추가 접수 2026.8.11~8.12."
+    doc = adapted_document(text).document_input
+    result = merge_extraction(intermediate("final_deadlines", [
+        present_date(0, text, "2026-08-10"),
+    ]), doc)
+    item = field_item(result, "final_deadlines")
+    assert item["normalized_value"]["end_iso"] is None
+    assert item["review_required"]
+
+
+def test_date_only_postmark_does_not_attach_to_other_obligation():
+    mail = "우편 접수 2026.8.3~8.10. ※ 마감일 우편 소인까지 유효"
+    online = "온라인 접수 2026.8.3~8.11."
+    doc = adapted_document(mail, online).document_input
+    result = merge_extraction(intermediate("final_deadlines", [
+        present_date(0, mail, "2026-08-10"),
+        present_date(1, online, "2026-08-11"),
+    ]), doc)
+    first, second = result.result["fields"]["final_deadlines"]
+    assert first["normalized_value"]["notes"] == "마감일 우편 소인까지 유효"
+    assert first["normalized_value"]["end_iso"] == "2026-08-10"
+    assert second["normalized_value"]["notes"] is None
+    assert second["normalized_value"]["end_iso"] == "2026-08-11"
+
+
 def test_iso_dates_are_removed_from_same_obligation_key():
     paragraphs = [
         {
@@ -134,8 +331,8 @@ def test_korean_datetime_evidence_for_same_obligation_becomes_real_conflict():
     for item in merged.result["fields"]["final_deadlines"]:
         assert item["normalized_value"]["date_type"] == "conflict"
         assert item["normalized_value"]["conflict_values"] == [
-            "2027-05-10T17:00+09:00",
-            "2027-05-11T18:00+09:00",
+            "2027-05-10T17:00:00+09:00",
+            "2027-05-11T18:00:00+09:00",
         ]
     restored = restore_extraction_sources(merged.result, adapted)
     review_sources = collect_verified_review_sources(restored, adapted)
@@ -806,6 +1003,36 @@ def test_review_first_does_not_weaken_quote_grounding():
     assert error.value.reason == "QUOTE_NOT_IN_SOURCE"
 
 
+@pytest.mark.parametrize(
+    ("text", "quote", "candidate_count"),
+    [
+        ("신청 마감 2027-03-01, 신청 마감 2027-03-01", "신청마감 2027-03-01", 2),
+        ("신청 마감 2027-03-01, 신청 마감 2027-03-01", "신청 마감 2027-03-01", 2),
+        ("신청 마감 2027-03-01", "신청 마감 2027-03-07", 0),
+        ("신청 마감 2027-03-01", "제출 불가", 0),
+    ],
+)
+def test_quote_recovery_rejects_ambiguous_and_changed_evidence(text, quote, candidate_count):
+    adapted = adapted_document(text)
+    raw = intermediate("final_deadlines", [present_date(0, quote, "2027-03-01")])
+    with pytest.raises(OutputValidationError) as error:
+        merge_extraction(raw, adapted.document_input)
+    assert error.value.reason == "QUOTE_NOT_IN_SOURCE"
+    assert error.value.diagnostic.candidate_count == candidate_count
+    assert error.value.diagnostic.field == "final_deadlines"
+
+
+def test_duplicate_canonical_quotes_in_different_paragraphs_are_ambiguous():
+    from ai.text_utils import resolve_evidence_quote
+
+    match = resolve_evidence_quote(
+        [{"text": "가 학생"}, {"text": "가 학생"}], 0, "가학생",
+    )
+    assert match.quote is None
+    assert match.candidate_count == 2
+    assert match.normalization_applied is True
+
+
 def test_strict_normalizer_remains_strict_while_hybrid_is_review_first():
     adapted = adapted_document("Application closes March 1, 2027.")
     quote = "Application closes March 1, 2027."
@@ -859,3 +1086,191 @@ def test_empty_fields_become_not_found_only_for_complete_document():
             {"fields": {field: [] for field in FIELDS}},
             incomplete,
         )
+
+
+@pytest.mark.parametrize(
+    "invalid_fields",
+    [
+        {"timezone": None},
+        {"end_iso": None},
+        {"start_iso": None},
+        {"precision": "date"},
+        {
+            "start_iso": "2027-01-15T18:00:00",
+            "end_iso": "2027-01-15T18:00:00",
+        },
+    ],
+    ids=[
+        "missing_timezone",
+        "missing_end",
+        "missing_start",
+        "wrong_precision",
+        "missing_offset",
+    ],
+)
+def test_incomplete_gemini_datetime_without_rule_candidate(
+    invalid_fields,
+):
+    quote = "Deadline: January 15, 2027 at 18:00 KST."
+    adapted = adapted_document(quote)
+
+    assert adapted.document_input["date_candidates"] == []
+
+    raw_item = present_date(0, quote, "2027-01-15")
+
+    raw_item["normalized_value"] = {
+        "date_type": "exact_datetime",
+        "start_iso": "2027-01-15T18:00:00+09:00",
+        "end_iso": "2027-01-15T18:00:00+09:00",
+        "timezone": "Asia/Seoul",
+        "precision": "minute",
+        "conflict_values": [],
+        "notes": None,
+        **invalid_fields,
+    }
+
+    merged = merge_extraction(
+        intermediate("final_deadlines", [raw_item]),
+        adapted.document_input,
+    )
+
+    validate_extraction_result(merged.result)
+
+    item = field_item(merged, "final_deadlines")
+
+    assert item["item_status"] == "present"
+    assert item["normalized_value"]["date_type"] == "ambiguous"
+    assert item["normalized_value"]["start_iso"] is None
+    assert item["normalized_value"]["end_iso"] is None
+    assert "normalization_uncertain" in item["review_reasons"]
+    assert item["evidence_quote"] == quote
+
+
+@pytest.mark.parametrize("include_defaults", [True, False])
+def test_valid_gemini_datetime_without_rule_candidate(
+    include_defaults,
+):
+    quote = "Deadline: January 15, 2027 at 18:00 KST."
+    adapted = adapted_document(quote)
+
+    assert adapted.document_input["date_candidates"] == []
+
+    raw_item = present_date(0, quote, "2027-01-15")
+
+    value = {
+        "date_type": "exact_datetime",
+        "start_iso": "2027-01-15T18:00:00+09:00",
+        "end_iso": "2027-01-15T18:00:00+09:00",
+        "timezone": "Asia/Seoul",
+        "precision": "minute",
+    }
+
+    if include_defaults:
+        value.update({
+            "conflict_values": [],
+            "notes": None,
+        })
+
+    raw_item["normalized_value"] = value
+
+    merged = merge_extraction(
+        intermediate("final_deadlines", [raw_item]),
+        adapted.document_input,
+    )
+
+    validate_extraction_result(merged.result)
+
+    item = field_item(merged, "final_deadlines")
+    normalized = item["normalized_value"]
+
+    assert item["item_status"] == "present"
+    assert normalized["date_type"] == "exact_datetime"
+    assert normalized["start_iso"] == value["start_iso"]
+    assert normalized["end_iso"] == value["end_iso"]
+    assert normalized["timezone"] == "Asia/Seoul"
+    assert "normalization_uncertain" in item["review_reasons"]
+def _build_validation_order_test_result():
+    quote = "\uc2e0\uccad \ub9c8\uac10\uc740 2027-03-01\uc785\ub2c8\ub2e4."
+    adapted = adapted_document(quote)
+    raw = intermediate(
+        "final_deadlines",
+        [present_date(0, quote, "2027-03-01")],
+    )
+    return merge_extraction(raw, adapted.document_input).result
+
+
+@pytest.mark.parametrize("missing_field", ["fields", "item_status"])
+def test_schema_validation_precedes_lint(monkeypatch, missing_field):
+    from ai import gemini_extractor
+
+    result = deepcopy(_build_validation_order_test_result())
+
+    if missing_field == "fields":
+        del result["fields"]
+    else:
+        del result["fields"]["final_deadlines"][0]["item_status"]
+
+    def unexpected_lint(*args, **kwargs):
+        pytest.fail("lint_answer must not run for invalid schema")
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "lint_answer",
+        unexpected_lint,
+    )
+
+    with pytest.raises(OutputValidationError) as exc_info:
+        validate_extraction_result(result)
+
+    assert exc_info.value.reason == "SCHEMA_MISMATCH"
+    if missing_field == "item_status":
+        assert exc_info.value.diagnostic.field == "final_deadlines"
+        assert exc_info.value.diagnostic.item_index == 0
+        assert exc_info.value.diagnostic.schema_rule == "required"
+        assert gemini_extractor._can_regenerate(exc_info.value)
+    else:
+        assert not gemini_extractor._can_regenerate(exc_info.value)
+
+
+def test_valid_schema_preserves_lint_failure(monkeypatch):
+    from ai import gemini_extractor
+
+    result = _build_validation_order_test_result()
+    calls = []
+
+    def failing_lint(data, *, enforce_current_contract):
+        calls.append(enforce_current_contract)
+        return ["synthetic semantic validation error"]
+
+    monkeypatch.setattr(
+        gemini_extractor,
+        "lint_answer",
+        failing_lint,
+    )
+
+    with pytest.raises(OutputValidationError) as exc_info:
+        validate_extraction_result(result)
+
+    assert exc_info.value.reason == "LINT_FAILED"
+    assert calls == [True]
+
+
+def test_valid_schema_and_lint_preserve_result():
+    result = _build_validation_order_test_result()
+
+    assert validate_extraction_result(result) == result
+
+
+def test_lint_diagnostic_uses_rule_id_and_item_position():
+    result = _build_validation_order_test_result()
+    item = result["fields"]["final_deadlines"][0]
+    result["fields"]["final_deadlines"].append({**item, "source_value": "synthetic duplicate"})
+
+    with pytest.raises(OutputValidationError) as failure:
+        validate_extraction_result(result)
+
+    assert failure.value.reason == "LINT_FAILED"
+    diagnostic = failure.value.diagnostic
+    assert (diagnostic.lint_rule_id, diagnostic.field, diagnostic.item_index) == (
+        "DUPLICATE_ITEM_ID", "final_deadlines", 1,
+    )

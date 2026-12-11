@@ -15,12 +15,12 @@ DAY = (
     rf"|[0-9]{{1,2}}\.{SPACE}[0-9]{{1,2}}\.?"
     rf"|[0-9]{{4}}년(?:{SPACE}[0-9]{{1,2}}월)?|[0-9]{{1,2}}일)"
 )
-TIME = rf"(?:{SPACE}(?:오전|오후)?{SPACE}[0-9]{{1,2}}(?::[0-9]{{1,2}}|시(?:{SPACE}[0-9]{{1,2}}분)?))"
+TIME = rf"(?:{SPACE}(?:오전|오후)?{SPACE}[0-9]{{1,2}}(?::[0-9]{{1,2}}(?::[0-9]{{2}}(?![0-9]))?|시(?:{SPACE}[0-9]{{1,2}}분)?))"
 WEEKDAY = rf"(?:{SPACE}\([월화수목금토일]\))?"
 POINT = rf"{DAY}{WEEKDAY}(?:{TIME})?"
 EXPRESSION = re.compile(
     rf"(?<![0-9A-Za-z./-])(?P<left>{POINT})"
-    rf"(?:{SPACE}(?P<join>~|∼|부터|–|—){SPACE}(?P<right>{POINT})?)?"
+    rf"(?:{SPACE}(?P<join>~|～|∼|부터|–|—|(?<=\s)-(?=\s)){SPACE}(?P<right>{POINT})?)?"
     rf"(?:{SPACE}(?P<until>까지))?(?![0-9])"
 )
 RELATIVE = re.compile(
@@ -86,16 +86,24 @@ def _value(kind: str, start: str | None = None, end: str | None = None,
     }
 
 
-def _point(text: str, zone: str | None) -> tuple[str | None, str, str | None]:
-    """명시된 완전 날짜만 정규화한다. 생략된 연도·일·분은 보충하지 않는다."""
+def _point(text: str, zone: str | None, *, range_year: int | None = None) -> tuple[str | None, str, str | None]:
+    """완전 날짜 또는 동일 범위에서 연도만 생략된 종료점을 정규화한다."""
     full = re.fullmatch(
         rf"(?P<day>[0-9]{{4}}년{SPACE}[0-9]{{1,2}}월{SPACE}[0-9]{{1,2}}일"
         rf"|[0-9]{{4}}[-./]{SPACE}[0-9]{{1,2}}[-./]{SPACE}[0-9]{{1,2}}\.?)"
         rf"{WEEKDAY}(?P<time>{TIME})?", text,
     )
-    if full is None:
-        return None, "unknown", "연도 또는 일자가 부족한 날짜 표현"
-    year, month, day = map(int, re.findall(r"[0-9]+", full["day"]))
+    if full is not None:
+        year, month, day = map(int, re.findall(r"[0-9]+", full["day"]))
+    else:
+        full = re.fullmatch(
+            rf"(?P<day>[0-9]{{1,2}}월{SPACE}[0-9]{{1,2}}일|[0-9]{{1,2}}\.{SPACE}[0-9]{{1,2}}\.?)"
+            rf"{WEEKDAY}(?P<time>{TIME})?", text,
+        )
+        if range_year is None or full is None:
+            return None, "unknown", "연도 또는 일자가 부족한 날짜 표현"
+        year = range_year
+        month, day = map(int, re.findall(r"[0-9]+", full["day"]))
     try:
         day_value = date(year, month, day)
         weekday = re.search(r"\(([월화수목금토일])\)", text)
@@ -104,18 +112,19 @@ def _point(text: str, zone: str | None) -> tuple[str | None, str, str | None]:
         if full["time"] is None:
             return day_value.isoformat(), "date", None
         numbers = list(map(int, re.findall(r"[0-9]+", full["time"])))
-        if len(numbers) != 2:
+        if len(numbers) not in (2, 3):
             return None, "unknown", "분 미기재 시각은 PoC 미지원"
-        hour, minute = numbers
+        hour, minute = numbers[:2]
+        second = numbers[2] if len(numbers) == 3 else 0
         if "오전" in full["time"] or "오후" in full["time"]:
             if not 1 <= hour <= 12:
                 raise ValueError("12시간제 범위 오류")
             hour = hour % 12 + (12 if "오후" in full["time"] else 0)
-        value = datetime(year, month, day, hour, minute)
+        value = datetime(year, month, day, hour, minute, second)
         if zone is None:
             return None, "unknown", "시각의 시간대 정책 미제공"
         value = value.replace(tzinfo=timezone(timedelta(hours=9)))
-        return value.isoformat(timespec="minutes"), "minute", None
+        return value.isoformat(timespec="seconds"), "minute", None
     except ValueError:
         return None, "unknown", "달력 날짜 또는 시각 범위 오류"
 
@@ -162,7 +171,9 @@ def extract_date_candidates(text: str, *, timezone_name: str | None = None
         left, left_precision, left_error = _point(match["left"], timezone_name)
         right, right_precision, right_error = (None, "unknown", None)
         if match["right"]:
-            right, right_precision, right_error = _point(match["right"], timezone_name)
+            right, right_precision, right_error = _point(
+                match["right"], timezone_name, range_year=int(left[:4]) if left else None,
+            )
         error = left_error or right_error
         tail = text[match.end():]
         unsupported = UNSUPPORTED_TAIL.match(tail)
@@ -172,7 +183,7 @@ def extract_date_candidates(text: str, *, timezone_name: str | None = None
             following_zone = UNSUPPORTED_ZONE.match(text[candidate_end:])
             if following_zone:
                 candidate_end += following_zone.end()
-            error = "지원하지 않는 시각·초·명시 시간대 표기"
+            error = "지원하지 않는 시각 또는 명시 시간대 표기"
         elif match["join"] and match["right"] is None:
             if match["join"] != "부터" or re.match(r"[ \t]*[0-9]", tail) or match["until"]:
                 error = "종료 경계가 누락되거나 지원하지 않는 범위 표현"

@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from copy import deepcopy
 from typing import Any
 from urllib.parse import urlsplit
 
-from ai.extraction_errors import ExtractionInputError, OutputValidationError
+from ai.extraction_errors import EvidenceDiagnostic, ExtractionInputError, OutputValidationError
 from ai.document_obligation import contradicts_required, supports_required
 from ai.schedule_context import (
     classify_conflict_dates,
@@ -25,8 +26,8 @@ from ai.schedule_context import (
     obligation_key,
     referenced_paragraphs,
 )
-from ai.text_utils import locate_text
-from ai.date_value_utils import canonical_iso, iso_equal
+from ai.text_utils import locate_text, resolve_evidence_quote
+from ai.date_value_utils import canonical_iso, iso_equal, range_end_value
 from extraction.merge_policy import DateCandidatePolicy
 
 
@@ -252,7 +253,7 @@ def _drop_unknown_keys(value: dict, allowed: set[str], label: str) -> dict:
     for key in unknown:
         if value[key] is None:
             value.pop(key)
-            logger.info("%s: 스키마에 없는 null 속성 %s 제거", label, key)
+            logger.info("%s: 스키마에 없는 null 속성 제거", label)
 
     remaining = sorted(key for key in value if key not in allowed)
 
@@ -426,6 +427,11 @@ def _align_date_with_candidates(
 
         if not isinstance(expected, dict):
             continue
+
+        if (policy == DateCandidatePolicy.REVIEW_FIRST and allow_deadline_boundary
+                and value.get("date_type") != "date_range"
+                and source_text in evidence_quote):
+            expected = range_end_value(expected)
 
         regular_match = (
             iso_equal(value.get("start_iso"), expected.get("start_iso"))
@@ -838,7 +844,7 @@ def _same_date(first: Any, second: Any) -> bool:
 # 서류명으로 보지 않는 일반 표현 (구체적인 서류명이 없으므로 보완하지 않는다)
 GENERIC_DOCUMENT_NAMES = {
     "서류", "관련 서류", "구비서류", "구비 서류", "제출 서류", "제출서류",
-    "증빙", "관련 증빙", "증빙서류", "증빙 서류", "자료", "관련 자료",
+    "증빙", "관련 증빙", "증빙서류", "증빙 서류", "자료", "관련 자료", "최종",
 }
 
 # '신청서 제출', '신청서를 제출', '신청서 제출하기'에서 서류명을 꺼낸다.
@@ -884,7 +890,11 @@ def _document_name_from_action(action: dict) -> str | None:
     return name
 
 
-def _complete_documents_from_actions(output: dict, paragraphs: list) -> None:
+def _complete_documents_from_actions(
+    output: dict,
+    paragraphs: list,
+    source_trace: dict[str, int] | None = None,
+) -> None:
     """서류 제출 행동은 있는데 그 서류 항목이 없으면 보완한다. (3차 리뷰)
 
     모델이 required_actions에는 '신청서 제출'을 넣고 required_documents는
@@ -914,7 +924,26 @@ def _complete_documents_from_actions(output: dict, paragraphs: list) -> None:
         if name is None or name in known_names:
             continue
 
-        paragraph_index = _paragraph_of(action, paragraphs)
+        if name == "신청서":
+            forms = [item for item in existing if (_document_key(item) or "").endswith("신청서")]
+            if len(forms) == 1:
+                form = forms[0]
+                value = form.get("normalized_value") or {}
+                title = value.get("name") or ""
+                if (form["item_status"] == "present" and title.endswith("장학금 신청서")
+                        and value.get("requiredness") == "required"
+                        and not value.get("condition") and not value.get("alternative_group_id")
+                        and locate_text(form.get("evidence_quote"), title) is not None):
+                    continue
+
+        paragraph_index = (
+            source_trace.get(action["item_id"])
+            if source_trace is not None
+            else None
+        )
+
+        if paragraph_index is None:
+            paragraph_index = _paragraph_of(action, paragraphs)
         if paragraph_index is None:
             continue
         paragraph_text = (
@@ -964,7 +993,33 @@ def _complete_documents_from_actions(output: dict, paragraphs: list) -> None:
     fields["required_documents"] = existing + added
 
 
-def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
+def _deduplicate_documents(output: dict, source_trace: dict | None) -> None:
+    """Remove only identical obligations at the same verified input occurrence."""
+    if source_trace is None:
+        return
+    documents = output["fields"]["required_documents"]
+    kept = []
+    seen = set()
+    for item in documents:
+        item_id = item["item_id"]
+        index = source_trace.get(item_id)
+        if item["item_status"] == "present" and index is not None:
+            key = (index, item["evidence_quote"], json.dumps(
+                {key: value for key, value in item.items() if key != "item_id"}, sort_keys=True,
+            ))
+            if key in seen:
+                source_trace.pop(item_id)
+                continue
+            seen.add(key)
+        kept.append(item)
+    output["fields"]["required_documents"] = kept
+
+
+def _complete_deadlines_from_actions(
+    output: dict,
+    paragraphs: list,
+    source_trace: dict[str, int] | None = None,
+) -> None:
     """실행사항의 due_date가 있는데 그 문단에 마감 항목이 없으면 보완한다.
 
     due_date는 이미 실행사항 문단의 날짜 후보와 대조를 통과한 값이다.
@@ -978,15 +1033,29 @@ def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
         item for item in fields["final_deadlines"]
         if item["item_status"] != "not_found"
     ]
+    def resolve_paragraph(item):
+            index = (
+                source_trace.get(item["item_id"])
+                if source_trace is not None
+                else None
+            )
+
+            if index is None:
+                index = _paragraph_of(item, paragraphs)
+
+            return index
+
     covered = {
-        index
-        for item in existing
-        if (index := _paragraph_of(item, paragraphs)) is not None
-    }
+            index
+            for item in existing
+            if (index := resolve_paragraph(item)) is not None
+        }
+
     coverage_uncertain = any(
-        _paragraph_of(item, paragraphs) is None for item in existing
-    )
+            resolve_paragraph(item) is None for item in existing
+        )
     added = []
+    added_indices = []
 
     for action in fields["required_actions"]:
         if action["item_status"] != "present":
@@ -1001,7 +1070,7 @@ def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
         ):
             continue
 
-        paragraph_index = _paragraph_of(action, paragraphs)
+        paragraph_index = resolve_paragraph(action)
 
         if paragraph_index is None or coverage_uncertain:
             continue
@@ -1030,6 +1099,7 @@ def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
                 "마감 대상이 맞는지 확인이 필요함."
             ),
         })
+        added_indices.append(paragraph_index)
         covered.add(paragraph_index)
         logger.info(
             "실행사항 기한으로 마감 항목 보완 (paragraph_index=%s)",
@@ -1039,8 +1109,14 @@ def _complete_deadlines_from_actions(output: dict, paragraphs: list) -> None:
     if not added:
         return
 
-    for number, item in enumerate(added, start=len(existing) + 1):
+    for number, (item, index) in enumerate(
+        zip(added, added_indices),
+        start=len(existing) + 1,
+    ):
         item["item_id"] = f"DL-{number:03d}"
+
+        if source_trace is not None:
+            source_trace[item["item_id"]] = index
 
     # 마감이 하나도 없어서 not_found만 있던 경우에는 not_found를 대체한다.
     fields["final_deadlines"] = existing + added
@@ -1057,72 +1133,120 @@ def _quote_linked(first: Any, second: Any) -> bool:
     )
 
 
-def _paragraph_of(item: dict, paragraphs: list):
-    location = item.get("source_location")
-    quote = item.get("evidence_quote")
-    return input_paragraph_index(
+def _paragraph_of(
+    item: dict,
+    paragraphs: list,
+    source_trace: dict[str, int] | None = None,
+):
+    from ai.schedule_context import resolve_item_paragraph_index
+
+    return resolve_item_paragraph_index(
+        item,
         paragraphs,
-        location if isinstance(location, dict) else None,
-        quote if isinstance(quote, str) else None,
+        source_trace,
     )
 
 
-def _linked_deadline_ids(action: dict, deadlines: list, paragraphs: list) -> list[str]:
+def _linked_deadline_ids(
+    action: dict,
+    deadlines: list,
+    paragraphs: list,
+    source_trace: dict[str, int] | None = None,
+) -> list[str]:
     """실행사항과 원문 근거로 연결되는 마감 항목 ID를 찾는다.
 
-    - 같은 문단에 마감이 하나뿐이면: 인용문이 겹치거나 날짜가 due_date와 같을 때
-    - 같은 문단에 마감이 여러 개면(서로 다른 제출 의무가 섞인 문단):
-      due_date가 있으면 날짜가 같은 마감만, 없으면 인용문이 겹치는 마감이
-      정확히 하나일 때만 연결한다. 판단할 수 없으면 연결하지 않는다.
-    - 실행사항 문단이 명시적으로 참조한 문단: 날짜가 due_date와 같을 때
+    - 같은 문단에 마감이 하나뿐이면:
+      인용문이 겹치거나 날짜가 due_date와 같을 때
+    - 같은 문단에 마감이 여러 개면:
+      due_date가 있으면 날짜가 같은 마감만 연결한다.
+      없으면 인용문이 겹치는 마감이 하나일 때만 연결한다.
+    - 명시적으로 참조한 문단:
+      날짜가 due_date와 같을 때 연결한다.
     """
     normalized = action["normalized_value"]
     due_date = normalized.get("due_date")
-    action_paragraph = _paragraph_of(action, paragraphs)
+
+    action_paragraph = _paragraph_of(
+        action, paragraphs, source_trace
+    )
+
     if action_paragraph is None:
         return []
-    references = referenced_paragraphs(paragraphs, action_paragraph)
+
+    references = referenced_paragraphs(
+        paragraphs, action_paragraph
+    )
 
     usable = [
         deadline for deadline in deadlines
-        if deadline["item_status"] != "not_found" and deadline.get("source_value")
+        if deadline["item_status"] != "not_found"
+        and deadline.get("source_value")
     ]
+
     same_paragraph = [
-        d for d in usable if _paragraph_of(d, paragraphs) == action_paragraph
+        d for d in usable
+        if _paragraph_of(
+            d, paragraphs, source_trace
+        ) == action_paragraph
     ]
 
     if len(same_paragraph) <= 1:
         linked = [
             d for d in same_paragraph
-            if _quote_linked(action["evidence_quote"], d["source_value"])
-            or _same_date(d.get("normalized_value"), due_date)
+            if _quote_linked(
+                action["evidence_quote"], d["source_value"]
+            )
+            or _same_date(
+                d.get("normalized_value"), due_date
+            )
         ]
+
     elif due_date is not None:
-        linked = [d for d in same_paragraph if _same_date(d.get("normalized_value"), due_date)]
+        linked = [
+            d for d in same_paragraph
+            if _same_date(
+                d.get("normalized_value"), due_date
+            )
+        ]
+
     else:
         overlapping = [
             d for d in same_paragraph
-            if _quote_linked(action["evidence_quote"], d["source_value"])
+            if _quote_linked(
+                action["evidence_quote"], d["source_value"]
+            )
         ]
+
         linked = overlapping if len(overlapping) == 1 else []
 
     linked += [
         d for d in usable
-        if _paragraph_of(d, paragraphs) in references
-        and _same_date(d.get("normalized_value"), due_date)
+        if _paragraph_of(
+            d, paragraphs, source_trace
+        ) in references
+        and _same_date(
+            d.get("normalized_value"), due_date
+        )
     ]
 
-    if isinstance(due_date, dict) and due_date.get("date_type") == "conflict":
-        action_key = item_obligation_key(paragraphs, action)
+    if (
+        isinstance(due_date, dict)
+        and due_date.get("date_type") == "conflict"
+    ):
+        action_key = item_obligation_key(
+            paragraphs, action, source_trace
+        )
+
         linked = [
             deadline
             for deadline in linked
             if action_key is not None
-            and item_obligation_key(paragraphs, deadline) == action_key
+            and item_obligation_key(
+                paragraphs, deadline, source_trace
+            ) == action_key
         ]
 
     return list(dict.fromkeys(d["item_id"] for d in linked))
-
 
 def _document_key(document: dict):
     """서류를 원문에서 찾을 때 쓰는 이름. 이름이 없으면 원문 값을 쓴다."""
@@ -1136,7 +1260,7 @@ def _document_key(document: dict):
     return source_value.strip() if isinstance(source_value, str) and source_value.strip() else None
 
 
-def _linked_document_ids(action: dict, documents: list, paragraphs: list) -> list[str]:
+def _linked_document_ids(action: dict, documents: list, paragraphs: list,    source_trace: dict[str, int] | None = None,) -> list[str]:
     """실행사항과 원문 근거로 연결되는 서류 항목 ID를 찾는다.
 
     같은 문단에 있고 서류 이름이 실행사항의 인용문에 나와야 한다.
@@ -1146,7 +1270,7 @@ def _linked_document_ids(action: dict, documents: list, paragraphs: list) -> lis
     """
     action_text = action["normalized_value"].get("action") or ""
     quote = action.get("evidence_quote") or ""
-    action_paragraph = _paragraph_of(action, paragraphs)
+    action_paragraph = _paragraph_of(action, paragraphs,source_trace)
     if action_paragraph is None:
         return []
 
@@ -1160,7 +1284,9 @@ def _linked_document_ids(action: dict, documents: list, paragraphs: list) -> lis
 
         if (
             key
-            and _paragraph_of(document, paragraphs) == action_paragraph
+            and _paragraph_of(
+                document, paragraphs, source_trace
+            ) == action_paragraph
             and locate_text(quote, key) is not None
         ):
             candidates.append((document, key))
@@ -1173,12 +1299,17 @@ def _linked_document_ids(action: dict, documents: list, paragraphs: list) -> lis
     return list(dict.fromkeys(d["item_id"] for d, _ in candidates))
 
 
-def _link_deadline_dependencies(output: dict, paragraphs: list) -> None:
+def _link_deadline_dependencies(
+    output: dict,
+    paragraphs: list,
+    source_trace: dict[str, int] | None = None,
+) -> None:
     """실행사항의 dependency_item_ids를 서류·마감 항목과 연결한다.
 
     최종 item_id가 정해진 뒤에 Python이 연결하므로 모델이 ID를
     미리 예측할 필요가 없다. 모델이 넣은 연결은 사용하지 않고
-    원문 위치와 근거로 다시 계산한다. 서류 ID를 먼저, 마감 ID를 뒤에 둔다.
+    원문 위치와 근거로 다시 계산한다.
+    서류 ID를 먼저, 마감 ID를 뒤에 둔다.
     """
     fields = output["fields"]
 
@@ -1192,8 +1323,18 @@ def _link_deadline_dependencies(output: dict, paragraphs: list) -> None:
             continue
 
         normalized["dependency_item_ids"] = (
-            _linked_document_ids(action, fields["required_documents"], paragraphs)
-            + _linked_deadline_ids(action, fields["final_deadlines"], paragraphs)
+            _linked_document_ids(
+                action,
+                fields["required_documents"],
+                paragraphs,
+                source_trace,
+            )
+            + _linked_deadline_ids(
+                action,
+                fields["final_deadlines"],
+                paragraphs,
+                source_trace,
+            )
         )
 
 
@@ -1266,79 +1407,120 @@ def _flag_unresolved_due_dates(output: dict) -> None:
             action["review_note"] = f"{existing.strip()} {note}"
 
 
-def _propagate_conflicts_to_actions(output: dict, paragraphs: list) -> None:
-    """원문에 근거한 충돌 마감일을 관련 실행사항에 전달한다.
-
-    직접 연결된 DL이 충돌인 경우에만 적용한다. 충돌 집합이 동일한
-    다른 DL도 함께 연결하고, 행동 자체는 유지하되 due_date는
-    충돌 객체로 설정한다. 원문과 무관한 마감일은 연결하지 않는다.
-    """
+def _propagate_conflicts_to_actions(
+    output: dict,
+    paragraphs: list,
+    source_trace: dict[str, int] | None = None,
+) -> None:
+    """원문에 근거한 충돌 마감일을 관련 실행사항에 전달한다."""
     deadlines = output["fields"]["final_deadlines"]
     by_id = {item["item_id"]: item for item in deadlines}
 
     for action in output["fields"]["required_actions"]:
         if action.get("item_status") != "present":
             continue
+
         normalized = action.get("normalized_value")
         if not isinstance(normalized, dict):
             continue
+
         dependencies = normalized.get("dependency_item_ids")
         if not isinstance(dependencies, list):
             continue
 
+        action_paragraph = _paragraph_of(
+            action, paragraphs, source_trace
+        )
+
         direct_conflicts = []
+
         for item_id in dependencies:
             deadline = by_id.get(item_id)
+
             if not deadline or deadline.get("item_status") != "present":
                 continue
+
             date = deadline.get("normalized_value")
+
             if isinstance(date, dict) and date.get("date_type") == "conflict":
                 if (
                     _conflict_signature(date) is not None
-                    and _paragraph_of(deadline, paragraphs)
-                    == _paragraph_of(action, paragraphs)
-                    and _paragraph_of(action, paragraphs) is not None
+                    and action_paragraph is not None
+                    and _paragraph_of(
+                        deadline, paragraphs, source_trace
+                    ) == action_paragraph
                 ):
                     direct_conflicts.append(deadline)
 
         if not direct_conflicts:
             continue
 
-        # 여러 별도 충돌이 한 행동에 연결된 경우 임의로 하나를 고르지 않는다.
         signatures = {
             _conflict_signature(deadline["normalized_value"])
             for deadline in direct_conflicts
         }
+
         if len(signatures) != 1:
             continue
+
         signature = next(iter(signatures))
-        action_key = item_obligation_key(paragraphs, action)
+
+        action_key = item_obligation_key(
+            paragraphs, action, source_trace
+        )
+
         direct_keys = {
-            item_obligation_key(paragraphs, deadline)
+            item_obligation_key(
+                paragraphs, deadline, source_trace
+            )
             for deadline in direct_conflicts
         }
-        if None in direct_keys or len(direct_keys) != 1 or action_key not in direct_keys:
+
+        if (
+            None in direct_keys
+            or len(direct_keys) != 1
+            or action_key not in direct_keys
+        ):
             continue
+
         obligation = next(iter(direct_keys))
+
         for deadline in deadlines:
             date = deadline.get("normalized_value")
-            if (deadline.get("item_status") == "present"
-                    and isinstance(date, dict)
-                    and date.get("date_type") == "conflict"
-                    and _conflict_signature(date) == signature
-                    and item_obligation_key(paragraphs, deadline) == obligation
-                    and deadline["item_id"] not in dependencies):
+
+            if (
+                deadline.get("item_status") == "present"
+                and isinstance(date, dict)
+                and date.get("date_type") == "conflict"
+                and _conflict_signature(date) == signature
+                and item_obligation_key(
+                    paragraphs, deadline, source_trace
+                ) == obligation
+                and deadline["item_id"] not in dependencies
+            ):
                 dependencies.append(deadline["item_id"])
 
-        normalized["due_date"] = deepcopy(direct_conflicts[0]["normalized_value"])
+        normalized["due_date"] = deepcopy(
+            direct_conflicts[0]["normalized_value"]
+        )
+
         reasons = action.setdefault("review_reasons", [])
+
         if "conflicting_source" not in reasons:
             reasons.append("conflicting_source")
+
         action["review_required"] = True
+
         existing_note = action.get("review_note")
-        conflict_note = "연결된 마감일 안내가 서로 충돌하므로 기한 확인이 필요합니다."
+        conflict_note = (
+            "연결된 마감일 안내가 서로 충돌하므로 "
+            "기한 확인이 필요합니다."
+        )
+
         action["review_note"] = (
-            f"{existing_note} {conflict_note}" if existing_note else conflict_note
+            f"{existing_note} {conflict_note}"
+            if existing_note
+            else conflict_note
         )
 
 
@@ -1531,11 +1713,38 @@ def _resolve_conflicting_dates(
     return result
 
 
+GPA_ATTRIBUTE = re.compile(r"학\s*점|평\s*점|성\s*적|\bGPA\b", re.IGNORECASE)
+GPA_THRESHOLD_OPERATORS = {
+    "at_least": (r"(?:≥|>=|최소)", r"이\s*상"),
+    "at_most": (r"(?:≤|<=|최대)", r"이\s*하"),
+}
+
+
+def _needs_image_gpa_review(field: str, location: dict, value: dict, quote: str) -> bool:
+    """An OCR number alone cannot establish a GPA threshold and its direction."""
+    if field != "eligibility_conditions" or location.get("locator_type") != "image_region":
+        return False
+    attribute = value.get("attribute")
+    number = value.get("value")
+    comparator = value.get("comparator")
+    if (not isinstance(attribute, str) or not GPA_ATTRIBUTE.search(attribute)
+            or not isinstance(number, str) or not re.fullmatch(r"\d+(?:\.\d+)?", number.strip())
+            or comparator not in GPA_THRESHOLD_OPERATORS):
+        return False
+    prefix, suffix = GPA_THRESHOLD_OPERATORS[comparator]
+    quote = re.sub(r"(?<=\d)\s*([./])\s*(?=\d)", r"\1", quote)
+    score = rf"(?<![\d./]){re.escape(number.strip())}(?![\d.])"
+    scale = r"(?:/\d+(?:\.\d+)?)?"
+    return not re.search(rf"{prefix}\s*{score}|{score}{scale}\s*(?:점\s*)?{suffix}", quote)
+
+
 def normalize_extraction(
     intermediate: dict,
     document_input: dict,
     *,
     date_candidate_policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
+    source_trace: dict[str, int] | None = None,
+    evidence_trace: dict[str, EvidenceDiagnostic] | None = None,
 ) -> dict:
     """중간 JSON을 최종 fields 형식으로 변환한다.
 
@@ -1685,87 +1894,44 @@ def normalize_extraction(
                 )
 
             index = raw.get("paragraph_index")
+            raw_quote = raw.get("evidence_quote")
+            quote_length = len(raw_quote) if isinstance(raw_quote, str) else None
 
-            if (
-                type(index) is not int
-                or not 0 <= index < len(paragraphs)
-            ):
+            if type(index) is not int or not 0 <= index < len(paragraphs):
                 raise OutputValidationError(
-                    f"{label}: 유효한 "
-                    "paragraph_index가 필요합니다.",
+                    f"{label}: 유효한 paragraph_index가 필요합니다.",
                     reason="INVALID_PARAGRAPH_INDEX",
+                    diagnostic=EvidenceDiagnostic(
+                        field=field, item_index=number - 1,
+                        quote_length=quote_length,
+                        restoration_reason="invalid_input_paragraph_index",
+                    ),
                 )
 
-            paragraph = paragraphs[index]
-            raw_quote = raw.get("evidence_quote")
-
-            # 공백 차이는 허용하되, 결과에는 원문 그대로의 문자열을 쓴다.
-            quote = (
-                locate_text(paragraph["text"], raw_quote)
-                if isinstance(raw_quote, str)
-                else None
-            )
-
-            matches = []
-            paragraph_index_corrected = False
-
-            if quote is None and isinstance(raw_quote, str):
-                matches = [
-                    p_index
-                    for p_index, other in enumerate(paragraphs)
-                    if locate_text(other["text"], raw_quote) is not None
-                ]
-
-                # 인용이 다른 문단 한 곳에만 그대로 나타나면
-                # (문단 번호를 틀린 경우) 그 문단으로 바로잡는다.
-                # 인용문은 원문과 일치해야 하므로 정보가 늘어나지 않는다.
-                if len(matches) == 1:
-                    index = matches[0]
-                    paragraph_index_corrected = True
-                    paragraph = paragraphs[index]
-                    quote = locate_text(paragraph["text"], raw_quote)
-
-                    logger.info(
-                        "%s: paragraph_index를 %d(으)로 보정",
-                        label,
-                        index,
-                    )
-
-            if quote is None and field == "required_documents":
-                candidate_name = (raw.get("normalized_value") or {}).get("name") if isinstance(raw.get("normalized_value"), dict) else None
-                original = paragraph["text"]
-                if (isinstance(candidate_name, str) and candidate_name.strip()
-                    and candidate_name in original
-                    and isinstance(raw.get("source_value"), str)
-                    and raw["source_value"] in original):
-                    # 원문 문장 자체로 교체하며, 모델의 잘못된 인용은 검토 대상으로 남긴다.
-                    quote = original
-                    raw = deepcopy(raw)
-
-                    # 복구된 인용문만으로 서류 필수 여부를 확정할 수 없으므로
-                    # unknown으로 변경하고 사용자 검토를 요청한다.
-                    normalized = raw.get("normalized_value")
-                    if isinstance(normalized, dict):
-                        normalized["requiredness"] = "unknown"
-
-                    reasons_fix = raw.setdefault("review_reasons", [])
-                    if "normalization_uncertain" not in reasons_fix:
-                        reasons_fix.append("normalization_uncertain")
-
-                    raw["review_note"] = (
-                        (raw.get("review_note") or "")
-                        + " 원문과 불일치한 서류 인용을 원문 문장으로 보정했으며, "
-                        "서류 필수 여부는 재확인이 필요함."
-                    ).strip()
-
-            if quote is None:
-                # 문단 번호와 후보 번호만 안내한다 (원문 내용은 포함하지 않음).
+            match = resolve_evidence_quote(paragraphs, index, raw_quote)
+            if match.quote is None:
                 raise OutputValidationError(
-                    f"{label}: evidence_quote가 "
-                    "원문에 정확히 존재해야 합니다. "
-                    f"(paragraph_index={index}, "
-                    f"인용이 발견되는 문단: {matches or '없음'})",
+                    f"{label}: 원문에서 evidence_quote를 고유하게 확인할 수 없습니다.",
                     reason="QUOTE_NOT_IN_SOURCE",
+                    diagnostic=EvidenceDiagnostic(
+                        field=field, item_index=number - 1, input_paragraph_index=index,
+                        quote_length=quote_length, paragraph_length=len(paragraphs[index]["text"]),
+                        normalization_applied=match.normalization_applied,
+                        candidate_count=match.candidate_count,
+                        restoration_reason="ambiguous_match" if match.candidate_count > 1 else "no_match",
+                    ),
+                )
+
+            paragraph_index_corrected = match.paragraph_index != index
+            index = match.paragraph_index
+            paragraph = paragraphs[index]
+            quote = match.quote
+            if evidence_trace is not None:
+                evidence_trace[f"{prefix}-{number:03d}"] = EvidenceDiagnostic(
+                    field=field, item_index=number - 1, input_paragraph_index=index,
+                    quote_length=quote_length, paragraph_length=len(paragraph["text"]),
+                    normalization_applied=match.normalization_applied,
+                    candidate_count=match.candidate_count,
                 )
 
             # source_value는 반드시 실제 원문에 존재해야 한다.
@@ -1776,6 +1942,24 @@ def normalize_extraction(
 
             if isinstance(source_value, str):
                 matched_source = locate_text(paragraph["text"], source_value)
+                if matched_source is None:
+                    # Restrict canonical value recovery to the already verified quote.
+                    value_match = resolve_evidence_quote(
+                        [{"text": quote}], 0, source_value,
+                    )
+                    if value_match.candidate_count > 1:
+                        raise OutputValidationError(
+                            f"{label}: source_value의 원문 위치가 모호합니다.",
+                            reason="SOURCE_RESTORATION_FAILED",
+                            diagnostic=EvidenceDiagnostic(
+                                field=field, item_index=number - 1, input_paragraph_index=index,
+                                quote_length=quote_length, paragraph_length=len(paragraph["text"]),
+                                normalization_applied=value_match.normalization_applied,
+                                candidate_count=value_match.candidate_count,
+                                restoration_reason="ambiguous_value_location",
+                            ),
+                        )
+                    matched_source = value_match.quote
 
                 if matched_source is not None:
                     source_value = matched_source
@@ -1980,6 +2164,16 @@ def normalize_extraction(
                     )
 
                 normalized = None
+            if normalized is not None and _needs_image_gpa_review(
+                field, paragraph["source_location"], normalized, quote,
+            ):
+                if "normalization_uncertain" not in reasons:
+                    reasons.append("normalization_uncertain")
+                review_required = True
+                context_note = "OCR 인용만으로 평점의 비교 조건을 확인하기 어려워 원문 확인이 필요합니다."
+                note = f"{note.strip()} {context_note}" if isinstance(note, str) and note.strip() else context_note
+            if source_trace is not None:
+                source_trace[f"{prefix}-{number:03d}"] = index
 
             items.append({
                 "item_id": f"{prefix}-{number:03d}",
@@ -1997,10 +2191,19 @@ def normalize_extraction(
 
         output["fields"][field] = items
 
-    _complete_documents_from_actions(output, paragraphs)
-    _complete_deadlines_from_actions(output, paragraphs)
-    _link_deadline_dependencies(output, paragraphs)
-    _propagate_conflicts_to_actions(output, paragraphs)
+    _complete_documents_from_actions(
+        output,
+        paragraphs,
+        source_trace=source_trace,
+    )
+    _deduplicate_documents(output, source_trace)
+    _complete_deadlines_from_actions(
+        output,
+        paragraphs,
+        source_trace=source_trace,
+    )
+    _link_deadline_dependencies(output, paragraphs, source_trace)
+    _propagate_conflicts_to_actions(output, paragraphs, source_trace)
     _flag_unresolved_due_dates(output)
 
     return output

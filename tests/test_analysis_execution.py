@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import json
+import asyncio
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID
 
 import pytest
 
 from ai import analysis_execution
+from ai import gemini_extractor
+from api import service
 from ai.extraction_errors import InferenceError, OutputValidationError
+from ai.extraction_merger import merge_extraction
 from ai.extraction_normalizer import FIELDS, normalize_extraction
-from extraction import ExtractionInputConfig, PreprocessingMode
+from ai.omission_detection import missing_field_signals
+from extraction import ExtractionInputConfig, PreprocessingMode, adapt_extraction_input
+from parser.document_parser import parse_document
 from parser.errors import ParserTimeoutError
+from preprocessing import build_common_document
 
 
 @pytest.fixture(autouse=True)
@@ -42,6 +54,65 @@ def _parsed_success() -> dict:
         "file_type": "hwp",
         "result": {"blocks": [{"text": "분석할 안내문", "location": "Section0/paragraph_1"}]},
     }
+
+
+@pytest.mark.parametrize("source,expected", [
+    ("발표일: 2026.11.11. 지원 자격 및 신청 안내", {}),
+    ("모집마감: 2026.11.11.", {"final_deadlines": 0}),
+    ("지원 자격: 국내 대학 2학년 이상 재학생", {"eligibility_conditions": 0}),
+])
+def test_all_not_found_distinguishes_contextual_evidence(source, expected):
+    parsed = _parsed_success()
+    parsed["result"]["blocks"][0]["text"] = source
+    doc = adapt_extraction_input(build_common_document(parsed), document_id="omission-test",
+                                 config=ExtractionInputConfig(budget=100_000, measure=len)).document_input
+    fields = merge_extraction({"fields": {field: [] for field in FIELDS}}, doc).result["fields"]
+    assert missing_field_signals(fields, doc) == expected
+    assert all(item[0]["item_status"] == "not_found" and not item[0]["review_required"] for item in fields.values())
+    fields["required_actions"][0]["item_status"] = "present"
+    assert missing_field_signals(fields, doc) == expected
+    for field in expected:
+        fields[field][0]["item_status"] = "present"
+    assert missing_field_signals(fields, doc) == {}
+
+
+def test_jpg_step3_has_contextual_eligibility_and_deadline_candidates(monkeypatch):
+    # Exercise the real OCR candidates even on slower test hosts. This test
+    # checks candidate recovery, while production still bounds the contrast pass.
+    monkeypatch.setattr("parser.image_ocr.CONTRAST_PASS_SECONDS", 15.0)
+    path = Path(__file__).resolve().parents[1] / "samples" / "test_notice.jpg"
+    parsed = parse_document(str(path))
+    assert parsed["status"] == "success"
+    assert parsed["result"]["ocr_pass_count"] <= 2
+    doc = adapt_extraction_input(build_common_document(parsed), document_id="jpg-step3-offline",
+                                 config=ExtractionInputConfig(budget=100_000, measure=len)).document_input
+    fields = merge_extraction({"fields": {field: [] for field in FIELDS}}, doc).result["fields"]
+    signals = missing_field_signals(fields, doc)
+    assert signals.keys() == {"eligibility_conditions", "final_deadlines"}
+    assert any(c["normalized_value"]["end_iso"] == "2026-11-11" for c in doc["date_candidates"] if c["normalized_value"])
+    assert doc["paragraphs"][signals["eligibility_conditions"]]["source_location"]["image_region"]["unit"] == "pixel"
+
+
+def test_suspected_omission_logs_without_manufacturing_a_review_item(monkeypatch, caplog):
+    parsed = _parsed_success()
+    source = "모집마감: 2026.11.11. 비공개문서"
+    parsed["result"]["blocks"][0]["text"] = source
+    monkeypatch.setattr(analysis_execution, "parse_document", lambda *_args, **_kwargs: parsed)
+
+    def extract(adapter, *_args, **_kwargs):
+        result = merge_extraction({"fields": {field: [] for field in FIELDS}}, adapter.document_input)
+        return result, {"attempts": 1, "model": "models/test"}
+
+    monkeypatch.setattr(analysis_execution, "extract_information_with_metadata", extract)
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp", document_id="omission-contract", request_context=_request_context(),
+        file_metadata=_file_metadata(), system_instruction="synthetic",
+        input_config=ExtractionInputConfig(budget=100_000, measure=len), hybrid=True, deployed_contract_enabled=True,
+    )
+    assert result["status"] == "success"
+    assert "ai_extraction_omission_suspected" in caplog.text
+    assert '"candidate_input_indices":{"final_deadlines":0}' in caplog.text
+    assert source not in caplog.text
 
 
 def test_execution_builds_current_success_envelope_from_adapted_result(monkeypatch, tmp_path):
@@ -89,6 +160,110 @@ def test_execution_builds_current_success_envelope_from_adapted_result(monkeypat
     )
     assert source.read_bytes() == original_bytes
     assert {path.name for path in tmp_path.iterdir()} == before_paths
+
+
+@pytest.mark.parametrize("job_id", ["2013", "private-person@example.invalid"])
+def test_quote_failure_log_uses_safe_structured_fields(monkeypatch, caplog, job_id):
+    original = "비공개 원문과 개인정보 alice@example.invalid"
+    quote = "비공개 모델 인용 bob@example.invalid"
+    parsed = _parsed_success()
+    parsed["result"]["blocks"][0]["text"] = original
+    monkeypatch.setattr(analysis_execution, "parse_document", lambda *args, **kwargs: parsed)
+
+    def fail_quote(adapter, *args, **kwargs):
+        fields = {field: [] for field in FIELDS}
+        fields["eligibility_conditions"] = [{
+            "item_status": "present", "paragraph_index": 0, "evidence_quote": quote,
+        }]
+        normalize_extraction({"fields": fields}, adapter.document_input)
+
+    monkeypatch.setattr(analysis_execution, "extract_information_with_metadata", fail_quote)
+    result = analysis_execution.execute_document_analysis(
+        file_path="private-document.hwp", document_id="quote-regression",
+        request_context={"analysis_job_id": job_id, "attempt_id": "9", "ai_execution_id": None},
+        file_metadata=_file_metadata(), system_instruction="private-test-api-key",
+        input_config=ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+        deployed_contract_enabled=True,
+    )
+
+    prefix = "ai_output_validation_failed "
+    [message] = [record.message for record in caplog.records if record.message.startswith(prefix)]
+    for secret in (original, quote, "alice@example.invalid", "bob@example.invalid",
+                   "private-person@example.invalid", "private-document.hwp", "private-test-api-key"):
+        assert secret not in caplog.text
+    diagnostic = json.loads(message.removeprefix(prefix))
+    assert UUID(diagnostic.pop("ai_execution_id")).version == 4
+    assert diagnostic == {
+        "analysis_job_id": "2013" if job_id == "2013" else None,
+        "attempt_id": "9", "failed_stage": "inference", "validation_step": "quote_matching",
+        "error_code": "OUTPUT_VALIDATION_FAILED", "reason": "QUOTE_NOT_IN_SOURCE",
+        "field": "eligibility_conditions", "item_index": 0, "input_paragraph_index": 0,
+        "quote_length": len(quote), "paragraph_length": len(original),
+        "normalization_applied": True, "candidate_count": 0, "restoration_reason": "no_match",
+        "lint_rule_id": None, "schema_rule": None, "json_error_offset": None,
+        "recovery_outcome": None,
+    }
+    assert result["error"]["code"] == "OUTPUT_VALIDATION_FAILED"
+    assert result["request_context"]["ai_execution_id"] is None
+    assert "analysis_result" not in result
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "timeout"])
+def test_retry_reuses_upload_and_parser_and_cleans_temp(monkeypatch, caplog, outcome):
+    parse_paths = []
+    deadline = datetime.now(timezone.utc) + timedelta(seconds=55)
+    private_text = "개인정보 private-doc@example.invalid"
+    private_response = '{"private_key@example.invalid":'
+    private_key = "private-fake-api-key"
+    monkeypatch.setenv("GEMINI_API_KEY", private_key)
+    monkeypatch.setattr(service, "validate_file_format", lambda *_: None)
+
+    def parse(path, **kwargs):
+        parse_paths.append(Path(path))
+        assert Path(path).read_bytes() == b"uploaded bytes"
+        assert kwargs["deadline_at"] == deadline
+        parsed = _parsed_success()
+        parsed["result"]["blocks"][0]["text"] = private_text
+        return parsed
+
+    monkeypatch.setattr(analysis_execution, "parse_document", parse)
+    client = MagicMock()
+    malformed = SimpleNamespace(text=private_response, usage_metadata=None)
+    valid = SimpleNamespace(text=json.dumps({"fields": {field: [] for field in FIELDS}}), usage_metadata=None)
+    client.models.generate_content.side_effect = {
+        "success": [malformed, valid], "failure": [malformed, malformed],
+        "timeout": [malformed, TimeoutError("private sdk timeout")],
+    }[outcome]
+    monkeypatch.setattr(gemini_extractor.genai, "Client", lambda **_kwargs: client)
+    upload = SimpleNamespace(filename="private.hwp", content_type="application/x-hwp",
+                             read=AsyncMock(side_effect=[b"uploaded bytes", b""]))
+    metadata = SimpleNamespace(analysis_job_id="2017", attempt_id="13", timezone="Asia/Seoul",
+                               deadline_at=deadline)
+    result = asyncio.run(service.analyze_uploaded_file(
+        upload, metadata, "synthetic", ExtractionInputConfig(preprocessing_mode=PreprocessingMode.OFF),
+    ))
+    [path] = parse_paths
+    assert not path.parent.exists()
+    assert result["request_context"]["analysis_job_id"] == "2017"
+    assert result["request_context"]["attempt_id"] == "13"
+    assert metadata.deadline_at == deadline
+    assert client.models.generate_content.call_count == 2
+    first, second = client.models.generate_content.call_args_list
+    assert first.kwargs["contents"] == second.kwargs["contents"]
+    assert result["status"] == ("success" if outcome == "success" else "failure")
+    if outcome != "success":
+        assert "analysis_result" not in result
+        assert result["error"]["code"] == ("EXECUTION_TIMEOUT" if outcome == "timeout" else "OUTPUT_VALIDATION_FAILED")
+    prefix = "ai_output_validation_failed "
+    event = next(json.loads(record.message.removeprefix(prefix))
+                 for record in caplog.records if record.message.startswith(prefix))
+    assert event["validation_step"] == "json_parsing"
+    assert event["attempts"] == 1
+    assert event["next_retry_type"] == "output_regeneration"
+    assert event["remaining_ms"] > 0
+    assert event["json_error_offset"] is not None
+    for private in (private_text, private_response, private_key, "private.hwp", "private sdk timeout"):
+        assert private not in caplog.text
 
 
 def test_execution_returns_failure_envelope_without_partial_fields(monkeypatch):
@@ -443,3 +618,308 @@ def test_output_validation_failure_keeps_completed_inference_metadata(monkeypatc
     assert stages["output_validation"]["status"] == "failed"
     assert result["execution_metadata"]["inference_call_count"] == 1
     assert "analysis_result" not in result
+
+def test_output_validation_timeout_keeps_inference_metadata(monkeypatch):
+    validation_completed = False
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: _parsed_success(),
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 17},
+        }
+
+    original_build = analysis_execution.build_legacy_success_envelope
+
+    def tracked_build(**kwargs):
+        nonlocal validation_completed
+
+        envelope = original_build(**kwargs)
+        validation_completed = True
+
+        return envelope
+
+    def check_deadline(*_args, **_kwargs):
+        if validation_completed:
+            raise ParserTimeoutError("synthetic deadline")
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "build_legacy_success_envelope",
+        tracked_build,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "remaining_seconds",
+        check_deadline,
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="backend-owned-notice.hwp",
+        document_id="run-output-timeout",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+    )
+
+    stages = result["execution_metadata"]["stage_durations"]
+
+    assert validation_completed is True
+    assert result["status"] == "failure"
+    assert result["error"]["code"] == "EXECUTION_TIMEOUT"
+    assert result["error"]["failed_stage"] == "output_validation"
+    assert stages["inference"]["status"] == "completed"
+    assert stages["output_validation"]["status"] == "failed"
+    assert result["execution_metadata"]["inference_call_count"] == 1
+    assert result["execution_metadata"]["input_tokens"] == 17
+    assert "analysis_result" not in result
+def test_execution_builds_deployed_success_envelope(monkeypatch):
+    parsed = _parsed_success()
+    parsed["result"]["blocks"][0]["text"] = (
+        "2027년 장학금 신청 안내"
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: parsed,
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 1},
+        }
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="deployed-test-001",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "success"
+    assert result["contract_schema_version"] == "0.1.2"
+    assert result["result_schema_version"] == "1.0.0"
+
+    assert result["document_title"] == "2027년 장학금 신청 안내"
+
+    statistics = result["execution_metadata"]["document_statistics"]
+
+    assert statistics["page_count"] is None
+    assert statistics["table_count"] is None
+    assert statistics["paragraph_count"] == 1
+    assert statistics["ocr_page_count"] == 0
+
+    assert set(result["analysis_result"]) == {"fields"}
+
+
+def test_execution_builds_deployed_failure_envelope(monkeypatch):
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: {
+            "status": "failure",
+            "error": {"code": "OCR_FAILED"},
+        },
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="deployed-test-002",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "failure"
+    assert result["contract_schema_version"] == "0.1.2"
+    assert result["result_schema_version"] == "1.0.0"
+    assert result["error"]["code"] == "OCR_FAILED"
+
+    assert "analysis_result" not in result
+    assert "document_title" not in result
+    assert "document_statistics" not in result["execution_metadata"]
+@pytest.mark.parametrize("failure_target", ["title", "statistics", "both"])
+def test_deployed_metadata_failure_preserves_success(
+    monkeypatch,
+    failure_target,
+):
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: _parsed_success(),
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 1},
+        }
+
+    def fail_metadata(*args, **kwargs):
+        raise RuntimeError("Synthetic metadata failure")
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    if failure_target in {"title", "both"}:
+        monkeypatch.setattr(
+            analysis_execution,
+            "extract_document_title",
+            fail_metadata,
+        )
+
+    if failure_target in {"statistics", "both"}:
+        monkeypatch.setattr(
+            analysis_execution,
+            "build_document_statistics",
+            fail_metadata,
+        )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="metadata-failure-test",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "success"
+    assert result["contract_schema_version"] == "0.1.2"
+    assert set(result["analysis_result"]["fields"]) == set(FIELDS)
+
+    if failure_target in {"title", "both"}:
+        assert result["document_title"] is None
+
+    statistics = result["execution_metadata"]["document_statistics"]
+
+    if failure_target in {"statistics", "both"}:
+        assert statistics == {
+            "page_count": None,
+            "table_count": None,
+            "paragraph_count": None,
+            "ocr_page_count": None,
+        }
+    else:
+        assert statistics["paragraph_count"] == 1
+        assert statistics["ocr_page_count"] == 0
+
+def test_deployed_invalid_metadata_preserves_success(monkeypatch):
+    monkeypatch.setattr(
+        analysis_execution,
+        "parse_document",
+        lambda *_args, **_kwargs: _parsed_success(),
+    )
+
+    def fake_extract(adapter, *_args, **_kwargs):
+        fields = normalize_extraction(
+            {"fields": {field: [] for field in FIELDS}},
+            adapter.document_input,
+        )["fields"]
+
+        return {"fields": fields}, {
+            "model": "models/test",
+            "attempts": 1,
+            "usage": {"input_tokens": 1},
+        }
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_information_with_metadata",
+        fake_extract,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "extract_document_title",
+        lambda *_args: 123,
+    )
+
+    monkeypatch.setattr(
+        analysis_execution,
+        "build_document_statistics",
+        lambda *_args: {
+            "page_count": -1,
+            "table_count": "invalid",
+            "paragraph_count": 3,
+            "ocr_page_count": True,
+        },
+    )
+
+    result = analysis_execution.execute_document_analysis(
+        file_path="notice.hwp",
+        document_id="invalid-metadata-test",
+        request_context=_request_context(),
+        file_metadata=_file_metadata(),
+        system_instruction="synthetic",
+        input_config=ExtractionInputConfig(
+            preprocessing_mode=PreprocessingMode.OFF,
+        ),
+        deployed_contract_enabled=True,
+    )
+
+    assert result["status"] == "success"
+    assert result["document_title"] is None
+
+    assert result["execution_metadata"]["document_statistics"] == {
+        "page_count": None,
+        "table_count": None,
+        "paragraph_count": 3,
+        "ocr_page_count": None,
+    }

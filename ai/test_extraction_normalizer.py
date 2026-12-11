@@ -192,8 +192,8 @@ def test_action_source_repair():
     )
     print("PASS: 잘못된 문단 위치 복구 거부")
 
-def test_required_document_quote_recovery():
-    """서류 인용 복구 시 필수 여부를 확정하지 않는지 검증한다."""
+def test_rejects_document_quote_that_reverses_obligation():
+    """원문의 부정 표현과 반대되는 인용은 거부한다."""
 
     document_input = {
     "document_complete": True,
@@ -225,16 +225,13 @@ def test_required_document_quote_recovery():
         "review_note": None,
     }]
 
-    result = normalize_extraction(intermediate, document_input)
+    try:
+        normalize_extraction(intermediate, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "QUOTE_NOT_IN_SOURCE"
+    else:
+        raise AssertionError("원문과 반대 의미의 인용이 허용되었습니다.")
 
-    document = result["fields"]["required_documents"][0]
-    normalized = document["normalized_value"]
-
-    assert normalized["requiredness"] == "unknown"
-    assert "normalization_uncertain" in document["review_reasons"]
-    assert document["evidence_quote"] == "신분증은 제출하지 않아도 됩니다."
-
-    print("PASS: 서류 인용 복구 시 requiredness unknown 처리")
 
 def test_review_reason_alias():
     """검토 사유 별칭 변환 및 알 수 없는 값 거부 검사."""
@@ -631,8 +628,8 @@ def test_source_location_checked_for_every_paragraph():
         raise AssertionError("첫 문단의 잘못된 source_location이 허용되었습니다.")
 
 
-def test_repaired_document_quote_requires_review():
-    """서류 인용을 자동 복구하면 검토 사유와 설명이 남아야 한다. (리뷰 #8)"""
+def test_rejects_document_quote_with_character_substitution():
+    """서류 인용에서 한 글자 치환도 허용하지 않는다."""
     from ai.gemini_extractor import repair_document_quotes
 
     paragraph = "신분증을 반드시 제출해야 합니다."
@@ -656,13 +653,13 @@ def test_repaired_document_quote_requires_review():
 
     repair_document_quotes(intermediate, document_input)
     item = intermediate["fields"]["required_documents"][0]
-    assert item["evidence_quote"] == paragraph
-    assert "normalization_uncertain" in item["review_reasons"]
-    assert item["review_note"]
-
-    result = normalize_extraction(intermediate, document_input)
-    assert result["fields"]["required_documents"][0]["review_required"] is True
-    print("PASS: 서류 인용 복구 시 review_required=true")
+    assert item["evidence_quote"] == "신분증을 반드시 제출헤야 합니다."
+    try:
+        normalize_extraction(intermediate, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "QUOTE_NOT_IN_SOURCE"
+    else:
+        raise AssertionError("원문과 다른 문자가 있는 인용이 허용되었습니다.")
 
 
 def test_date_candidate_from_other_paragraph_rejected():
@@ -1211,7 +1208,7 @@ def test_recruitment_round_from_section_name():
     paragraphs = document_input["paragraphs"]
     assert recruitment_round(paragraphs, 0) == "1"
     assert recruitment_round(paragraphs, 1) == "2"
-    print("PASS: 섹션 이름의 모집 차수 인식")    
+    print("PASS: 섹션 이름의 모집 차수 인식")
 def _time_unspecified_case(review_reasons, review_note):
     """날짜만 있는 마감 문서와 time_unspecified 중간 JSON을 만든다."""
     from ai.gemini_extractor import load_example
@@ -1753,7 +1750,14 @@ def test_quote_repair_skips_negated_obligation():
 
     repair_document_quotes(intermediate, document_input)
     assert intermediate["fields"]["required_documents"][0]["evidence_quote"] != paragraph
+    try:
+        normalize_extraction(intermediate, document_input)
+    except OutputValidationError as exc:
+        assert exc.reason == "QUOTE_NOT_IN_SOURCE"
+    else:
+        raise AssertionError("원문과 다른 부정 표현 인용이 허용되었습니다.")
 
+    intermediate["fields"]["required_documents"][0]["evidence_quote"] = paragraph
     result = normalize_extraction(intermediate, document_input)
     document = result["fields"]["required_documents"][0]
     assert document["normalized_value"]["requiredness"] != "required"
@@ -2354,7 +2358,7 @@ if __name__ == "__main__":
     test_relative_deadline_recovery()
     test_action_source_repair()
     test_review_reason_alias()
-    test_required_document_quote_recovery()
+    test_rejects_document_quote_that_reverses_obligation()
     test_separate_recruitment_deadlines()
     test_missing_date_candidates_rejected()
     test_unverified_conflict_dates_rejected()
@@ -2365,7 +2369,7 @@ if __name__ == "__main__":
     test_due_date_dependency_match()
     test_relative_due_date_dependency_mismatch()
     test_source_location_checked_for_every_paragraph()
-    test_repaired_document_quote_requires_review()
+    test_rejects_document_quote_with_character_substitution()
     test_date_candidate_from_other_paragraph_rejected()
     test_validator_conflict_rules()
     test_normalizer_explicit_conflict_other_obligation_rejected()

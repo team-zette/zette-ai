@@ -96,8 +96,8 @@
           "source_text": "2026-05-31 18:30",
           "normalized_value": {
             "date_type": "exact_datetime",
-            "start_iso": "2026-05-31T18:30+09:00",
-            "end_iso": "2026-05-31T18:30+09:00",
+            "start_iso": "2026-05-31T18:30:00+09:00",
+            "end_iso": "2026-05-31T18:30:00+09:00",
             "timezone": "Asia/Seoul",
             "precision": "minute",
             "conflict_values": [],
@@ -117,8 +117,8 @@
           "source_text": "2026년 5월 31일 오후 6시 30분",
           "normalized_value": {
             "date_type": "exact_datetime",
-            "start_iso": "2026-05-31T18:30+09:00",
-            "end_iso": "2026-05-31T18:30+09:00",
+            "start_iso": "2026-05-31T18:30:00+09:00",
+            "end_iso": "2026-05-31T18:30:00+09:00",
             "timezone": "Asia/Seoul",
             "precision": "minute",
             "conflict_values": [],
@@ -138,8 +138,8 @@
           "source_text": "2026년 5월 31일 오전 12:00",
           "normalized_value": {
             "date_type": "exact_datetime",
-            "start_iso": "2026-05-31T00:00+09:00",
-            "end_iso": "2026-05-31T00:00+09:00",
+            "start_iso": "2026-05-31T00:00:00+09:00",
+            "end_iso": "2026-05-31T00:00:00+09:00",
             "timezone": "Asia/Seoul",
             "precision": "minute",
             "conflict_values": [],
@@ -159,8 +159,8 @@
           "source_text": "2026년 5월 31일 오후 12:00",
           "normalized_value": {
             "date_type": "exact_datetime",
-            "start_iso": "2026-05-31T12:00+09:00",
-            "end_iso": "2026-05-31T12:00+09:00",
+            "start_iso": "2026-05-31T12:00:00+09:00",
+            "end_iso": "2026-05-31T12:00:00+09:00",
             "timezone": "Asia/Seoul",
             "precision": "minute",
             "conflict_values": [],
@@ -202,7 +202,7 @@
           "normalized_value": {
             "date_type": "date_range",
             "start_iso": "2026-05-01",
-            "end_iso": "2026-05-31T18:30+09:00",
+            "end_iso": "2026-05-31T18:30:00+09:00",
             "timezone": "Asia/Seoul",
             "precision": "minute",
             "conflict_values": [],
@@ -222,8 +222,8 @@
           "source_text": "2026-05-01 09:30~2026-05-01 18:30",
           "normalized_value": {
             "date_type": "date_range",
-            "start_iso": "2026-05-01T09:30+09:00",
-            "end_iso": "2026-05-01T18:30+09:00",
+            "start_iso": "2026-05-01T09:30:00+09:00",
+            "end_iso": "2026-05-01T18:30:00+09:00",
             "timezone": "Asia/Seoul",
             "precision": "minute",
             "conflict_values": [],
@@ -420,17 +420,15 @@
         {
           "source_text": "2026. 5. 1. ~ 5. 31.",
           "normalized_value": {
-            "date_type": "ambiguous",
-            "start_iso": null,
-            "end_iso": null,
+            "date_type": "date_range",
+            "start_iso": "2026-05-01",
+            "end_iso": "2026-05-31",
             "timezone": null,
-            "precision": "unknown",
+            "precision": "date",
             "conflict_values": [],
             "notes": null
           },
-          "review_reasons": [
-            "date_incomplete"
-          ]
+          "review_reasons": []
         }
       ]
     },
@@ -663,7 +661,7 @@
           "normalized_value": {
             "date_type": "open_ended",
             "start_iso": null,
-            "end_iso": "2026-05-31T18:30+09:00",
+            "end_iso": "2026-05-31T18:30:00+09:00",
             "timezone": "Asia/Seoul",
             "precision": "minute",
             "conflict_values": [],

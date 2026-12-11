@@ -56,6 +56,27 @@ present 항목의 normalized_value에는 다음 속성을 포함한다.
 
 eligibility_conditions:
   subject, attribute, comparator, value
+  [신청 자격 조건 비교 연산자 규칙]
+
+  eligibility_conditions의 comparator는 반드시 다음 값 중 하나를 사용한다.
+
+  - equals: 일치
+  - not_equals: 불일치
+  - at_least: 이상
+  - at_most: 이하
+  - between: 범위
+  - in: 집합에 포함
+  - not_in: 집합에 포함되지 않음
+  - required: 필수 조건
+  - prohibited: 금지 조건
+  - other: 기타 비교 조건
+  - unknown: 비교 관계를 확인할 수 없음
+
+  허용 목록에 없는 비교 연산자를 생성하지 않는다.
+  초과와 이상, 미만과 이하를 혼동하지 않는다.
+  기존 비교 연산자로 정확하게 표현할 수 없는 조건은
+  other를 사용하고 원문의 비교 의미를 보존한다.
+  value는 반드시 비어 있지 않은 문자열로 작성한다.
 
 periods / final_deadlines:
   date_type, start_iso, end_iso, precision
@@ -742,13 +763,13 @@ Asia/Seoul 정책을 명시했으며 `no_timezone`은 정책을 제공하지 않
 | `dot_date` | 2026. 5. 31. | exact_date: 2026-05-31 | 일치 |
 | `korean_date` | 2026년 5월 31일 | exact_date: 2026-05-31 | 일치 |
 | `slash_date` | 2026/5/31 | exact_date: 2026-05-31 | 일치 |
-| `datetime` | 2026-05-31 18:30 | exact_datetime: 2026-05-31T18:30+09:00 | 일치 |
-| `korean_time` | 2026년 5월 31일 오후 6시 30분 | exact_datetime: 2026-05-31T18:30+09:00 | 일치 |
-| `midnight` | 2026년 5월 31일 오전 12:00 | exact_datetime: 2026-05-31T00:00+09:00 | 일치 |
-| `noon` | 2026년 5월 31일 오후 12:00 | exact_datetime: 2026-05-31T12:00+09:00 | 일치 |
+| `datetime` | 2026-05-31 18:30 | exact_datetime: 2026-05-31T18:30:00+09:00 | 일치 |
+| `korean_time` | 2026년 5월 31일 오후 6시 30분 | exact_datetime: 2026-05-31T18:30:00+09:00 | 일치 |
+| `midnight` | 2026년 5월 31일 오전 12:00 | exact_datetime: 2026-05-31T00:00:00+09:00 | 일치 |
+| `noon` | 2026년 5월 31일 오후 12:00 | exact_datetime: 2026-05-31T12:00:00+09:00 | 일치 |
 | `date_range` | 2026. 5. 1. ~ 2026. 5. 31. | date_range: 2026-05-01 → 2026-05-31 | 일치 |
-| `mixed_range` | 2026년 5월 1일부터 2026년 5월 31일 18:30까지 | date_range: 2026-05-01 → 2026-05-31T18:30+09:00 | 일치 |
-| `datetime_range` | 2026-05-01 09:30~2026-05-01 18:30 | date_range: 2026-05-01T09:30+09:00 → 2026-05-01T18:30+09:00 | 일치 |
+| `mixed_range` | 2026년 5월 1일부터 2026년 5월 31일 18:30까지 | date_range: 2026-05-01 → 2026-05-31T18:30:00+09:00 | 일치 |
+| `datetime_range` | 2026-05-01 09:30~2026-05-01 18:30 | date_range: 2026-05-01T09:30:00+09:00 → 2026-05-01T18:30:00+09:00 | 일치 |
 | `open_start` | 2026년 5월 1일부터 | open_ended: 2026-05-01 | 일치 |
 | `open_end` | 2026년 5월 31일까지 | open_ended: 2026-05-31 | 일치 |
 | `ongoing` | 상시 | ongoing | 일치 |
@@ -770,7 +791,7 @@ Asia/Seoul 정책을 명시했으며 `no_timezone`은 정책을 제공하지 않
 | `hour_only` | 2026년 5월 31일 18시 | 정규화 불가 / normalization_uncertain | 일치 |
 | `no_timezone` | 2026-05-31 18:30 | 정규화 불가 / normalization_uncertain | 일치 |
 | `valid_leap` | 2028-02-29 | exact_date: 2028-02-29 | 일치 |
-| `weekday` | 2026년 5월 31일(일) 18:30까지 | open_ended: 2026-05-31T18:30+09:00 | 일치 |
+| `weekday` | 2026년 5월 31일(일) 18:30까지 | open_ended: 2026-05-31T18:30:00+09:00 | 일치 |
 | `multiple_schedules` | 접수 2026-05-01~2026-05-31, 발표 2026-06-10, 활동 2026-07-01~2026-08-01 | date_range: 2026-05-01 → 2026-05-31; exact_date: 2026-06-10; date_range: 2026-07-01 → 2026-08-01 | 일치 |
 | `no_expression` | 자세한 사항은 별도 안내합니다. | 후보 없음 (미발견 판정 아님) | 일치 |
 | `unsupported_natural_language` | 다음 달 말까지 | 후보 없음 (미발견 판정 아님) | 일치 |
