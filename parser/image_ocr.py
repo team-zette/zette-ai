@@ -4,12 +4,15 @@ from pathlib import Path
 from time import perf_counter
 
 import pytesseract
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from pytesseract import Output
 
 from parser.errors import OCRError, OCRNoTextError, ParserError, ParserTimeoutError
+from parser.ocr_layout import image_lines, join_wrapped_lines, reading_order, reconcile_lines
 
 OCR_LANG = "kor+eng"
+MAX_CONTRAST_PASS_PIXELS = 4_000_000
+CONTRAST_PASS_SECONDS = 3.0
 
 
 def configure_tesseract():
@@ -108,6 +111,12 @@ def _to_rgb(image: Image.Image) -> Image.Image:
     return background
 
 
+def _has_colored_regions(image: Image.Image) -> bool:
+    with image.resize((64, 64), Image.Resampling.BOX) as preview:
+        pixels = list(preview.get_flattened_data() if hasattr(preview, "get_flattened_data") else preview.getdata())
+    return sum(max(pixel) - min(pixel) >= 45 for pixel in pixels) >= .025 * len(pixels)
+
+
 def extract_image_text(
     file_path: str,
     *,
@@ -150,22 +159,28 @@ def extract_image_text(
         data = ocr_image_data(image)
     else:
         data = ocr_image_data(image, timeout_sec=timeout_sec)
+    lines, cuts = image_lines(data, *image.size)
+    pass_count = 1
+    if (len(lines) >= 8 and len(cuts) >= 2 and image.width * image.height <= MAX_CONTRAST_PASS_PIXELS
+            and _has_colored_regions(image)):
+        available = remaining_seconds(deadline, return_margin_sec=return_margin_sec)
+        if available is None or available >= CONTRAST_PASS_SECONDS + 1:
+            pass_count += 1
+            # This profile separates dark type from colored backgrounds without
+            # resizing or moving the raster, so all boxes stay in original pixels.
+            with ImageOps.grayscale(image).point(lambda value: 0 if value < 110 else 255) as contrast:
+                try:
+                    alternate = ocr_image_data(contrast, psm=12, timeout_sec=CONTRAST_PASS_SECONDS)
+                except (OCRError, ParserTimeoutError):
+                    pass  # The original pass is usable. The overall deadline still applies.
+                else:
+                    supplemental, _ = image_lines(alternate, *image.size)
+                    lines = reconcile_lines(lines, supplemental)
+    remaining_seconds(deadline, return_margin_sec=return_margin_sec)
+    lines = join_wrapped_lines(reading_order(lines, cuts, image.width))
+    blocks = [{"text": line.text, "bbox": list(line.bbox), "confidence": line.confidence} for line in lines]
     elapsed = perf_counter() - ocr_started
     ocr_duration_ms = max(1, int(elapsed * 1000 + 0.999999))
-    blocks = []
-    for i, text in enumerate(data["text"]):
-        text = text.strip()
-        if not text:
-            continue
-        x = data["left"][i]
-        y = data["top"][i]
-        w = data["width"][i]
-        h = data["height"][i]
-        blocks.append({
-            "text": text,
-            "bbox": [x, y, x + w, y + h],
-            "confidence": float(data["conf"][i]),
-        })
 
     if not blocks:
         raise OCRNoTextError(
@@ -182,4 +197,10 @@ def extract_image_text(
         "text": " ".join(block["text"] for block in blocks),
         "blocks": blocks,
         "ocr_duration_ms": ocr_duration_ms,
+        "ocr_pass_count": pass_count,
+        "ocr_low_quality": bool(lines) and (
+            sum(line.confidence < 65 for line in lines) >= .25 * len(lines)
+            or sum(line.confidence * len(line.text) for line in lines)
+            < 72 * sum(len(line.text) for line in lines)
+        ),
     }

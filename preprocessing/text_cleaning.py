@@ -45,7 +45,7 @@ def _nfc_unit(text, start, end, normalized):
     return start, end, normalized
 
 
-def _nfc_edits(text):
+def nfc_edits(text):
     """정준 분해의 선두 결합 클래스와 경계 합성으로 NFC 단위를 확인한다."""
     # NFC 경계는 한글 L/V/T처럼 결합 클래스 0끼리도 합성될 수 있다.
     start = 0
@@ -92,7 +92,7 @@ def _mapped_text(raw, mode):
     apply("line_endings", [(m.start(), m.end(), "\n")
                            for m in re.finditer(r"\r\n?", raw)])
     text = "".join(item[0] for item in characters)
-    apply("nfc", _nfc_edits(text))
+    apply("nfc", nfc_edits(text))
     if mode == "prose":
         text = "".join(item[0] for item in characters)
         edits = []

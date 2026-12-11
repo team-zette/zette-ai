@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+from types import SimpleNamespace
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
@@ -22,6 +23,7 @@ from extraction import (
 from extraction import input_adapter
 from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_errors import OutputValidationError
+from ai.gemini_extractor import _process_response
 from ai.extraction_errors import ExtractionInputError
 from ai.extraction_validator import validate_date_candidates, validate_grounding
 from ai.result_contract import build_review_evidence, validate_analysis_result_semantics
@@ -769,6 +771,49 @@ def test_empty_common_document_is_parsing_failure(mode):
     assert result.document_input["document_complete"] is False
 
 
+@pytest.mark.parametrize(
+    ("original", "model_quote", "mode"),
+    [
+        ("Café 학생", "Cafe\u0301 학생", PreprocessingMode.ON),
+        ("Cafe\u0301 학생", "Café 학생", PreprocessingMode.OFF),
+        ("가 학생", "가 학생", PreprocessingMode.OFF),
+        ("가 학생", "가 학생", PreprocessingMode.ON),
+        ("가\r\n\u3000학생", "가 학생", PreprocessingMode.ON),
+    ],
+)
+def test_canonical_quote_recovers_original_in_service_path(original, model_quote, mode):
+    parsed = {
+        "status": "success",
+        "file_type": "hwp",
+        "result": {"blocks": [{"text": original, "location": "Section0/paragraph_3"}]},
+    }
+    adapted = adapt_extraction_input(
+        build_common_document(parsed), document_id="canonical-quote",
+        config=ExtractionInputConfig(preprocessing_mode=mode, budget=100_000, measure=len),
+    )
+    raw = {"fields": {field: [] for field in FIELDS}}
+    raw["fields"]["eligibility_conditions"] = [{
+        "item_status": "present",
+        "paragraph_index": 0,
+        "evidence_quote": model_quote,
+        "source_value": model_quote,
+        "normalized_value": {
+            "subject": "신청자", "attribute": "안내", "comparator": "other", "value": "학생",
+        },
+        "review_reasons": [],
+        "review_note": None,
+    }]
+    result = _process_response(
+        SimpleNamespace(text=json.dumps(raw, ensure_ascii=False)),
+        adapted.document_input, "canonical-quote", source_adapter=adapted, hybrid=True,
+    )
+    item = result.result["fields"]["eligibility_conditions"][0]
+    assert item["evidence_quote"] == original
+    assert item["source_value"] == original
+    assert item["source_location"]["section"] == "Section0"
+    assert item["source_location"]["paragraph_index"] == 2
+
+
 def test_normalizer_input_index_and_original_quote_restoration_roundtrip():
     parsed = {
         "status": "success",
@@ -951,14 +996,22 @@ def test_restore_rejects_duplicate_quote_with_ambiguous_original_position():
 
     with pytest.raises(SourceRestorationError):
         restore_extraction_sources(result, adapted)
-        result["fields"]["eligibility_conditions"][0]["item_id"] = "EL-001"
+    result["fields"]["eligibility_conditions"][0]["item_id"] = "EL-001"
 
-    with pytest.raises(SourceRestorationError):
+    with pytest.raises(SourceRestorationError) as error:
         restore_extraction_sources(
             result,
             adapted,
             source_trace={"EL-001": 0},
         )
+    diagnostic = error.value.diagnostic
+    assert diagnostic.field == "eligibility_conditions"
+    assert diagnostic.item_index == 0
+    assert diagnostic.input_paragraph_index == 0
+    assert diagnostic.quote_length == len("중복 인용.")
+    assert diagnostic.paragraph_length == len(paragraph["text"])
+    assert diagnostic.candidate_count == 2
+    assert diagnostic.restoration_reason == "ambiguous_quote_location"
 
 
 def test_restore_pdf_multisource_quote_with_value_in_single_source_part():

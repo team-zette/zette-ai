@@ -1,0 +1,334 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/schemas/analysis-success-0.1.2.json",
+  "title": "Zette AI 분석 성공 결과",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_schema_version",
+    "result_schema_version",
+    "status",
+    "request_context",
+    "file",
+    "analysis_result",
+    "execution_metadata",
+    "document_title"
+  ],
+  "properties": {
+    "contract_schema_version": {
+      "const": "0.1.2"
+    },
+    "result_schema_version": {
+      "const": "1.0.0"
+    },
+    "status": {
+      "const": "success"
+    },
+    "request_context": {
+      "$ref": "#/$defs/request_context"
+    },
+    "file": {
+      "$ref": "#/$defs/file_metadata"
+    },
+    "analysis_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fields"
+      ],
+      "properties": {
+        "fields": {
+          "$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/properties/fields"
+        }
+      }
+    },
+    "execution_metadata": {
+      "$ref": "#/$defs/execution_metadata"
+    },
+    "document_title": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 255
+    }
+  },
+  "$defs": {
+    "nonempty_string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "analysis_job_id",
+        "attempt_id",
+        "ai_execution_id"
+      ],
+      "properties": {
+        "analysis_job_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempt_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ai_execution_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        }
+      }
+    },
+    "file_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "original_filename",
+        "declared_media_type",
+        "detected_file_type",
+        "detected_media_type",
+        "sha256"
+      ],
+      "properties": {
+        "original_filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "declared_media_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detected_file_type": {
+          "enum": [
+            "pdf",
+            "docx",
+            "hwp",
+            "image"
+          ]
+        },
+        "detected_media_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "stage_timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "duration_ms"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "completed",
+            "skipped"
+          ]
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "해당 단계 계측 구간의 누적 시간. 단계 합계는 전체 실행시간과 다를 수 있다."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "skipped"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "duration_ms": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "stage_durations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input_validation",
+        "parsing",
+        "ocr",
+        "preprocessing",
+        "inference",
+        "output_validation"
+      ],
+      "properties": {
+        "input_validation": {
+          "$ref": "#/$defs/stage_timing"
+        },
+        "parsing": {
+          "$ref": "#/$defs/stage_timing"
+        },
+        "ocr": {
+          "$ref": "#/$defs/stage_timing"
+        },
+        "preprocessing": {
+          "$ref": "#/$defs/stage_timing"
+        },
+        "inference": {
+          "$ref": "#/$defs/stage_timing"
+        },
+        "output_validation": {
+          "$ref": "#/$defs/stage_timing"
+        }
+      }
+    },
+    "execution_metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "analysis_version",
+        "gemini_model_id",
+        "preprocessing_version",
+        "inference_call_count",
+        "usage_status",
+        "input_tokens",
+        "started_at",
+        "completed_at",
+        "total_duration_ms",
+        "stage_durations",
+        "document_statistics"
+      ],
+      "properties": {
+        "analysis_version": {
+          "$ref": "#/$defs/nonempty_string"
+        },
+        "gemini_model_id": {
+          "$ref": "#/$defs/nonempty_string"
+        },
+        "preprocessing_version": {
+          "$ref": "#/$defs/nonempty_string"
+        },
+        "inference_call_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "usage_status": {
+          "enum": [
+            "not_available",
+            "partial",
+            "complete"
+          ]
+        },
+        "input_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "total_duration_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "실행 시작부터 성공 결과 확정까지 독립 측정한 전체 벽시계 경과시간."
+        },
+        "stage_durations": {
+          "$ref": "#/$defs/stage_durations"
+        },
+        "document_statistics": {
+          "$ref": "#/$defs/document_statistics"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "usage_status": {
+                "const": "not_available"
+              }
+            },
+            "required": [
+              "usage_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "input_tokens": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "input_tokens": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "document_statistics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "page_count",
+        "table_count",
+        "paragraph_count",
+        "ocr_page_count"
+      ],
+      "properties": {
+        "page_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "table_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "paragraph_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "ocr_page_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

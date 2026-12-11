@@ -7,17 +7,32 @@ from dataclasses import dataclass
 import re
 from typing import Any
 
-from ai.extraction_errors import ExtractionInputError, OutputValidationError
-from ai.date_value_utils import iso_equal
+from ai.extraction_errors import EvidenceDiagnostic, ExtractionInputError, OutputValidationError
+from ai.date_value_utils import iso_equal, range_end_value
 from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_validator import validate_cross_field_consistency, validate_grounding
 from ai.schedule_context import obligation_key, referenced_paragraphs
-from ai.text_utils import contains_text, locate_text
+from ai.text_utils import contains_text, resolve_evidence_quote
 from extraction.merge_policy import DateCandidatePolicy, MergeDecisionCode
 
 
 DATE_FIELDS = {"periods", "final_deadlines"}
 DATE_FIELD_ORDER = ("periods", "final_deadlines")
+APPLICATION_STEPS = re.compile(
+    r"[①-⑳]\s*(?P<write>(?:온라인\s*)?신청서\s*작성)\s*및\s*"
+    r"(?P<consent>신청인\s*동의)\s*,\s*"
+    r"(?P<upload>필수\s*제출\s*서류\s*(?:\([^()]*\)\s*)?업로드)"
+)
+FINAL_SUBMISSION_STEP = re.compile(
+    r"[①-⑳]\s*(?:[^()\n]{0,80}\[신청하기\]\s*버튼\s*클릭\s*\()?"
+    r"(?P<submit>최종\s*제출)\)?"
+)
+ACTION_STEP_PATTERNS = {
+    "write": re.compile(r"(?:신청서|지원서)\s*작성"),
+    "consent": re.compile(r"(?:신청인\s*)?동의"),
+    "upload": re.compile(r"서류.*(?:첨부|업로드)"),
+    "submit": re.compile(r"최종\s*제출"),
+}
 DATE_VALUE_KEYS = (
     "start_iso",
     "end_iso",
@@ -32,6 +47,10 @@ DATE_CONTEXT = re.compile(
     r"마감|기한|일정|기간|접수|신청|제출|발표|통보|"
     r"deadline|due|close|date|period|schedule|submit",
     re.IGNORECASE,
+)
+POSTMARK_CONDITION = re.compile(
+    r"\s*[*※]?\s*((?:우편\s*접수\s*시\s*)?(?:접수\s*)?마감일\s*"
+    r"(?:우편\s*)?소인\s*분?\s*까지(?:\s*유효)?)"
 )
 MONTH_NAMES = (
     "january",
@@ -178,21 +197,11 @@ def _resolved_input_index(
     paragraph_index: Any,
     evidence_quote: Any,
 ) -> int | None:
-    if type(paragraph_index) is not int or not isinstance(evidence_quote, str):
+    if type(paragraph_index) is not int or not 0 <= paragraph_index < len(paragraphs):
         return None
-    if (
-        0 <= paragraph_index < len(paragraphs)
-        and locate_text(paragraphs[paragraph_index].get("text", ""), evidence_quote)
-        is not None
-    ):
-        return paragraph_index
-    matches = [
-        index
-        for index, paragraph in enumerate(paragraphs)
-        if isinstance(paragraph, dict)
-        and locate_text(paragraph.get("text", ""), evidence_quote) is not None
-    ]
-    return matches[0] if len(matches) == 1 else paragraph_index
+    if any(not isinstance(p, dict) or not isinstance(p.get("text"), str) for p in paragraphs):
+        return None
+    return resolve_evidence_quote(paragraphs, paragraph_index, evidence_quote).paragraph_index
 
 
 def _date_values_compatible(
@@ -268,7 +277,7 @@ def _ambiguous_date() -> dict[str, Any]:
 def _iso_supported_by_quote(value: str, quote: str) -> bool:
     match = re.match(
         r"^(?P<year>[0-9]{4})-(?P<month>[0-9]{2})-(?P<day>[0-9]{2})"
-        r"(?:T(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}))?",
+        r"(?:T(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2})(?::(?P<second>[0-9]{2}))?)?",
         value,
     )
     if match is None:
@@ -299,9 +308,11 @@ def _iso_supported_by_quote(value: str, quote: str) -> bool:
         return True
     hour = int(match["hour"])
     minute = int(match["minute"])
+    second = int(match["second"] or 0)
+    seconds = f":{second:02d}" if second else r"(?::00)?"
     return bool(
-        re.search(rf"(?<![0-9])0?{hour}:{minute:02d}(?![0-9])", quote)
-        or re.search(rf"(?<![0-9])0?{hour}시\s*0?{minute}분", quote)
+        re.search(rf"(?<![0-9])0?{hour}:{minute:02d}{seconds}(?![0-9:])", quote)
+        or (not second and re.search(rf"(?<![0-9])0?{hour}시\s*0?{minute}분", quote))
     )
 
 
@@ -441,6 +452,27 @@ def _set_date_target(
     else:
         raw["normalized_value"] = value
 
+def _is_valid_exact_datetime(value: dict[str, Any]) -> bool:
+    """기존 날짜 스키마를 사용해 정확한 일시의 구조를 검증한다."""
+    from jsonschema import Draft202012Validator, FormatChecker
+    from ai.gemini_extractor import load_output_schema
+
+    candidate = deepcopy(value)
+
+    candidate.setdefault("conflict_values", [])
+    candidate.setdefault("notes", None)
+
+    schema = load_output_schema()
+
+    validator = Draft202012Validator(
+        {
+            "$ref": "#/$defs/legacy_definitions/date_normalized",
+            "$defs": schema["$defs"],
+        },
+        format_checker=FormatChecker(),
+    )
+
+    return validator.is_valid(candidate)
 
 def _prepare_review_first(
     intermediate: dict[str, Any],
@@ -493,17 +525,40 @@ def _prepare_review_first(
                 quote,
                 field_name,
             )
+
+            postmark = None
+            if len(located) == 1 and field_name == "final_deadlines":
+                source_text = located[0]["source_text"]
+                paragraph = paragraphs[paragraph_index]["text"]
+                if source_text in quote and paragraph.count(source_text) == 1:
+                    suffix = paragraph.partition(source_text)[2]
+                    if condition := POSTMARK_CONDITION.match(suffix):
+                        postmark = condition[1]
+
+            # A full range can support its end as a deadline only at this evidence location.
+            rule_values = [candidate.get("normalized_value") for candidate in located]
+            if len(located) == 1 and field_name in {"final_deadlines", "required_actions"}:
+                original = rule_values[0]
+                if isinstance(original, dict) and located[0]["source_text"] in quote:
+                    endpoint = range_end_value(original)
+                    if endpoint is not original:
+                        if _date_values_compatible(gemini_value, original):
+                            gemini_value = {**gemini_value, **endpoint}
+                            _set_date_target(raw, field_name, gemini_value)
+                        rule_values = [endpoint]
             matching = [
                 candidate
-                for candidate in located
+                for candidate, comparison in zip(located, rule_values)
                 if _date_values_compatible(
                     gemini_value,
-                    candidate.get("normalized_value"),
+                    comparison,
                     allow_deadline_boundary=field_name
                     in {"final_deadlines", "required_actions"},
                 )
             ]
             if matching:
+                if postmark:
+                    gemini_value["notes"] = postmark
                 candidate_reasons = list(
                     dict.fromkeys(
                         reason
@@ -528,19 +583,43 @@ def _prepare_review_first(
                     )
                 continue
             if located:
-                _set_date_target(raw, field_name, _ambiguous_date())
+                unresolved = _ambiguous_date()
+                if postmark:
+                    unresolved["notes"] = postmark
+                _set_date_target(raw, field_name, unresolved)
+                candidate_notes = " ".join(dict.fromkeys(
+                    candidate["review_note"] for candidate in located
+                    if candidate.get("review_note")
+                ))
                 _add_review(
                     raw,
                     ["normalization_uncertain"],
-                    "같은 원문 표현의 규칙 후보와 Gemini 정규화가 달라 어느 값도 선택하지 않음.",
+                    "같은 원문 표현의 규칙 후보와 Gemini 정규화가 달라 어느 값도 선택하지 않음."
+                    + (f" {candidate_notes}" if candidate_notes else ""),
                 )
             else:
                 if _direct_date_evidence(gemini_value, quote):
-                    _add_review(
-                        raw,
-                        ["normalization_uncertain"],
-                        "직접 원문 근거는 있으나 독립 규칙 정규화 후보가 없어 확인이 필요함.",
-                    )
+                    if (
+                        gemini_value.get("date_type") == "exact_datetime"
+                        and not _is_valid_exact_datetime(gemini_value)
+                    ):
+                        _set_date_target(
+                            raw,
+                            field_name,
+                            _ambiguous_date(),
+                        )
+                        _add_review(
+                            raw,
+                            ["normalization_uncertain"],
+                            "원문 날짜 근거는 있으나 일시 정규화 구조가 "
+                            "유효하지 않아 날짜를 확정하지 않음.",
+                        )
+                    else:
+                        _add_review(
+                            raw,
+                            ["normalization_uncertain"],
+                            "직접 원문 근거는 있으나 독립 규칙 정규화 후보가 없어 확인이 필요함.",
+                        )
                 elif _base_date_evidence(gemini_value, quote):
                     _set_date_target(raw, field_name, _ambiguous_date())
                     _add_review(
@@ -750,12 +829,62 @@ def _trace_records(
     return records
 
 
+def _complete_explicit_application_steps(prepared: dict, document_input: dict) -> None:
+    fields = prepared.get("fields", {})
+    actions = fields.get("required_actions") if isinstance(fields, dict) else None
+    if not isinstance(actions, list) or not all(isinstance(item, dict) for item in actions):
+        return
+    paragraphs = document_input.get("paragraphs", [])
+    if not isinstance(paragraphs, list) or any(
+        not isinstance(p, dict) or not isinstance(p.get("text"), str)
+        or not isinstance(p.get("source_location"), dict) for p in paragraphs
+    ):
+        return
+    workflows = []
+    for index, paragraph in enumerate(paragraphs):
+        first = APPLICATION_STEPS.fullmatch(paragraph["text"].strip())
+        if first is None:
+            continue
+        final_index = index + 1
+        if final_index < len(paragraphs) and paragraphs[final_index]["text"].strip() == "↓":
+            final_index += 1
+        if final_index >= len(paragraphs):
+            continue
+        final = paragraphs[final_index]
+        if paragraph["source_location"].get("section") != final["source_location"].get("section"):
+            continue
+        last = FINAL_SUBMISSION_STEP.fullmatch(final["text"].strip())
+        if last is not None:
+            workflows.append([(index, kind, quote) for kind, quote in first.groupdict().items()]
+                             + [(final_index, "submit", last["submit"])])
+    if len(workflows) != 1:
+        return
+    for index, kind, quote in workflows[0]:
+        if any(item.get("item_status") == "present" and item.get("paragraph_index") == index
+               and ACTION_STEP_PATTERNS[kind].search(item["normalized_value"]["action"])
+               for item in actions if isinstance(item.get("normalized_value"), dict)
+               and isinstance(item["normalized_value"].get("action"), str)):
+            continue
+        actions.append({
+            "item_status": "present", "paragraph_index": index,
+            "source_value": quote, "evidence_quote": quote,
+            "normalized_value": {
+                "action": quote, "actor": "신청자", "mandatory": True,
+                "timing_relation": "during_application",
+            },
+            "review_reasons": [], "review_note": None,
+        })
+
+
 def merge_extraction(
     intermediate: dict[str, Any],
     document_input: dict[str, Any],
+    *,
+    evidence_trace: dict[str, EvidenceDiagnostic] | None = None,
 ) -> HybridMergeResult:
     """Gemini 중간값과 규칙 후보를 결합하고 응답 밖 추적을 반환한다."""
     prepared = _prepare_review_first(intermediate, document_input)
+    _complete_explicit_application_steps(prepared, document_input)
 
     source_trace: dict[str, int] = {}
 
@@ -764,6 +893,7 @@ def merge_extraction(
         document_input,
         date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
         source_trace=source_trace,
+        evidence_trace=evidence_trace,
     )
     # 순환 import를 피하면서 기존 Gemini 성공 경로와 동일한 스키마·lint를 재사용한다.
     from ai.gemini_extractor import validate_extraction_result

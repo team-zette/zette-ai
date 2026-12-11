@@ -17,13 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_DIR = ROOT / "docs" / "schemas" / "legacy"
 
 SUCCESS_SCHEMA = (
-    SCHEMA_DIR / "analysis_success-0.1.1.bundle.schema.json"
+    SCHEMA_DIR / "analysis_success-0.1.2.bundle.schema.json"
 )
 
 FAILURE_SCHEMA = (
-    SCHEMA_DIR / "analysis_failure-0.1.1.schema.json"
+    SCHEMA_DIR / "analysis_failure-0.1.2.schema.json"
 )
-
 
 def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -151,7 +150,20 @@ def check_document(file_path, base_url):
         total_items = 0
         review_count = 0
         not_found_count = 0
+        print("\n[문서 표시 정보]")
+        print("문서 제목:", result.get("document_title"))
 
+        statistics = result.get(
+            "execution_metadata", {}
+        ).get("document_statistics", {})
+
+        for key in (
+            "page_count",
+            "table_count",
+            "paragraph_count",
+            "ocr_page_count",
+        ):
+            print(f"{key}: {statistics.get(key)}")
         print("\n[필드별 분석 결과]")
 
         for field_name, items in fields.items():
@@ -187,6 +199,27 @@ def check_document(file_path, base_url):
         print("실패 단계:", error.get("failed_stage"))
         print("재시도 가능:", error.get("retryable"))
         print("재업로드 필요:", error.get("requires_reupload"))
+
+    execution = result.get("execution_metadata", {})
+
+    print("\n[운영 성능 측정]")
+    print("파일 크기(bytes):", file_path.stat().st_size)
+    print("AI 전체 실행 시간(ms):", execution.get("total_duration_ms"))
+    print("Gemini 모델:", execution.get("gemini_model_id"))
+    print("Gemini 호출 횟수:", execution.get("inference_call_count"))
+    print("입력 토큰:", execution.get("input_tokens"))
+    print("사용량 측정 상태:", execution.get("usage_status"))
+
+    print("\n[단계별 처리시간]")
+
+    for stage, metrics in execution.get("stage_durations", {}).items():
+        print(
+            f"{stage}: "
+            f"{metrics.get('duration_ms', 0)}ms / "
+            f"{metrics.get('status')}"
+        )
+
+    print("\n※ 출력 토큰 및 예상 비용은 AI 서버 내부 로그에서 확인합니다.")
 
     passed = schema_valid and context_valid and time_valid
 

@@ -6,6 +6,23 @@ code는 연동 계약의 오류 코드와 맞춘다. category, failed_stage 같�
 기존 코드·테스트와의 호환을 위해 ValueError / RuntimeError도 함께 상속한다.
 """
 
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class EvidenceDiagnostic:
+    field: str | None = None
+    item_index: int | None = None
+    input_paragraph_index: int | None = None
+    quote_length: int | None = None
+    paragraph_length: int | None = None
+    normalization_applied: bool | None = None
+    candidate_count: int | None = None
+    restoration_reason: str | None = None
+    lint_rule_id: str | None = None
+    schema_rule: str | None = None
+    json_error_offset: int | None = None
+
 
 class ExtractionError(Exception):
     code = "INTERNAL_ERROR"
@@ -60,3 +77,8 @@ class OutputValidationError(ExtractionError, ValueError):
     """모델 출력이 스키마·원문 근거·일관성 검증을 통과하지 못한 경우."""
 
     code = "OUTPUT_VALIDATION_FAILED"
+
+    def __init__(self, message: str, *, reason: str | None = None,
+                 retryable: bool | None = None, diagnostic: EvidenceDiagnostic | None = None):
+        super().__init__(message, reason=reason, retryable=retryable)
+        self.diagnostic = diagnostic

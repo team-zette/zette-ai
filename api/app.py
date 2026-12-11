@@ -13,7 +13,7 @@ from extraction import ExtractionInputConfig, PreprocessingMode
 app = FastAPI(
     title="Zette AI API",
     description="Zette 문서 분석 내부 API",
-    version="0.1.1",
+    version="0.1.2",
 )
 
 

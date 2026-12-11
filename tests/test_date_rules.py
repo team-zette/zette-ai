@@ -111,6 +111,40 @@ class DateRuleTests(unittest.TestCase):
             (3, 13), (18, 28),
         ])
 
+    def test_hwp_range_inherits_year_and_accepts_zero_seconds(self) -> None:
+        for separator in ('~', '～', '-', '∼', '–'):
+            text = f'2026.8.3(월) 10:00 {separator} 8.10(월) 15:00:00'
+            with self.subTest(separator=separator):
+                candidate, = extract_date_candidates(text, timezone_name='Asia/Seoul')
+                self.assertEqual(candidate.source_text, text)
+                self.assertEqual(candidate.normalized_value['start_iso'], '2026-08-03T10:00:00+09:00')
+                self.assertEqual(candidate.normalized_value['end_iso'], '2026-08-10T15:00:00+09:00')
+                self.assertEqual(candidate.review_reasons, [])
+
+    def test_docx_weekday_mismatch_and_postmark_remain_reviewable(self) -> None:
+        text = '접수기간: 2026.9.14(월) ～ 10.11(금) * 우편접수 시 접수 마감일 소인분까지 유효'
+        candidate, = extract_date_candidates(text)
+        self.assertEqual(candidate.review_reasons, ['normalization_uncertain'])
+        self.assertIn('날짜와 요일 불일치', candidate.note)
+        self.assertIsNone(candidate.normalized_value)
+
+    def test_explicit_seconds_are_preserved_and_invalid_seconds_are_unresolved(self) -> None:
+        candidate, = extract_date_candidates('2026.8.10(월) 15:00:30', timezone_name='Asia/Seoul')
+        self.assertEqual(candidate.normalized_value['end_iso'], '2026-08-10T15:00:30+09:00')
+        invalid, = extract_date_candidates('2026.8.10(월) 15:00:60', timezone_name='Asia/Seoul')
+        self.assertIsNone(invalid.normalized_value)
+        self.assertTrue(invalid.review_reasons)
+
+    def test_year_elision_does_not_roll_into_next_year_or_cross_obligations(self) -> None:
+        candidate, = extract_date_candidates('2026.12.29 ~ 1.5.')
+        self.assertIsNone(candidate.normalized_value)
+        self.assertTrue(candidate.review_reasons)
+        explicit, = extract_date_candidates('2026.12.29 ~ 2027.1.5.')
+        self.assertEqual(explicit.normalized_value['end_iso'], '2027-01-05')
+        first, second = extract_date_candidates('2026.12.29 접수, 1.5. 발표')
+        self.assertEqual(first.normalized_value['end_iso'], '2026-12-29')
+        self.assertIsNone(second.normalized_value['end_iso'])
+
 
 if __name__ == "__main__":
     unittest.main()

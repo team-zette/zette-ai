@@ -10,13 +10,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from copy import deepcopy
 from typing import Any
 from urllib.parse import urlsplit
 
-from ai.extraction_errors import ExtractionInputError, OutputValidationError
+from ai.extraction_errors import EvidenceDiagnostic, ExtractionInputError, OutputValidationError
 from ai.document_obligation import contradicts_required, supports_required
 from ai.schedule_context import (
     classify_conflict_dates,
@@ -25,8 +26,8 @@ from ai.schedule_context import (
     obligation_key,
     referenced_paragraphs,
 )
-from ai.text_utils import locate_text
-from ai.date_value_utils import canonical_iso, iso_equal
+from ai.text_utils import locate_text, resolve_evidence_quote
+from ai.date_value_utils import canonical_iso, iso_equal, range_end_value
 from extraction.merge_policy import DateCandidatePolicy
 
 
@@ -252,7 +253,7 @@ def _drop_unknown_keys(value: dict, allowed: set[str], label: str) -> dict:
     for key in unknown:
         if value[key] is None:
             value.pop(key)
-            logger.info("%s: 스키마에 없는 null 속성 %s 제거", label, key)
+            logger.info("%s: 스키마에 없는 null 속성 제거", label)
 
     remaining = sorted(key for key in value if key not in allowed)
 
@@ -423,6 +424,11 @@ def _align_date_with_candidates(
 
         if not isinstance(expected, dict):
             continue
+
+        if (policy == DateCandidatePolicy.REVIEW_FIRST and allow_deadline_boundary
+                and value.get("date_type") != "date_range"
+                and source_text in evidence_quote):
+            expected = range_end_value(expected)
 
         regular_match = (
             iso_equal(value.get("start_iso"), expected.get("start_iso"))
@@ -835,7 +841,7 @@ def _same_date(first: Any, second: Any) -> bool:
 # 서류명으로 보지 않는 일반 표현 (구체적인 서류명이 없으므로 보완하지 않는다)
 GENERIC_DOCUMENT_NAMES = {
     "서류", "관련 서류", "구비서류", "구비 서류", "제출 서류", "제출서류",
-    "증빙", "관련 증빙", "증빙서류", "증빙 서류", "자료", "관련 자료",
+    "증빙", "관련 증빙", "증빙서류", "증빙 서류", "자료", "관련 자료", "최종",
 }
 
 # '신청서 제출', '신청서를 제출', '신청서 제출하기'에서 서류명을 꺼낸다.
@@ -915,6 +921,18 @@ def _complete_documents_from_actions(
         if name is None or name in known_names:
             continue
 
+        if name == "신청서":
+            forms = [item for item in existing if (_document_key(item) or "").endswith("신청서")]
+            if len(forms) == 1:
+                form = forms[0]
+                value = form.get("normalized_value") or {}
+                title = value.get("name") or ""
+                if (form["item_status"] == "present" and title.endswith("장학금 신청서")
+                        and value.get("requiredness") == "required"
+                        and not value.get("condition") and not value.get("alternative_group_id")
+                        and locate_text(form.get("evidence_quote"), title) is not None):
+                    continue
+
         paragraph_index = (
             source_trace.get(action["item_id"])
             if source_trace is not None
@@ -970,6 +988,28 @@ def _complete_documents_from_actions(
 
     # 서류가 하나도 없어서 not_found만 있던 경우에는 not_found를 대체한다.
     fields["required_documents"] = existing + added
+
+
+def _deduplicate_documents(output: dict, source_trace: dict | None) -> None:
+    """Remove only identical obligations at the same verified input occurrence."""
+    if source_trace is None:
+        return
+    documents = output["fields"]["required_documents"]
+    kept = []
+    seen = set()
+    for item in documents:
+        item_id = item["item_id"]
+        index = source_trace.get(item_id)
+        if item["item_status"] == "present" and index is not None:
+            key = (index, item["evidence_quote"], json.dumps(
+                {key: value for key, value in item.items() if key != "item_id"}, sort_keys=True,
+            ))
+            if key in seen:
+                source_trace.pop(item_id)
+                continue
+            seen.add(key)
+        kept.append(item)
+    output["fields"]["required_documents"] = kept
 
 
 def _complete_deadlines_from_actions(
@@ -1670,12 +1710,38 @@ def _resolve_conflicting_dates(
     return result
 
 
+GPA_ATTRIBUTE = re.compile(r"학\s*점|평\s*점|성\s*적|\bGPA\b", re.IGNORECASE)
+GPA_THRESHOLD_OPERATORS = {
+    "at_least": (r"(?:≥|>=|최소)", r"이\s*상"),
+    "at_most": (r"(?:≤|<=|최대)", r"이\s*하"),
+}
+
+
+def _needs_image_gpa_review(field: str, location: dict, value: dict, quote: str) -> bool:
+    """An OCR number alone cannot establish a GPA threshold and its direction."""
+    if field != "eligibility_conditions" or location.get("locator_type") != "image_region":
+        return False
+    attribute = value.get("attribute")
+    number = value.get("value")
+    comparator = value.get("comparator")
+    if (not isinstance(attribute, str) or not GPA_ATTRIBUTE.search(attribute)
+            or not isinstance(number, str) or not re.fullmatch(r"\d+(?:\.\d+)?", number.strip())
+            or comparator not in GPA_THRESHOLD_OPERATORS):
+        return False
+    prefix, suffix = GPA_THRESHOLD_OPERATORS[comparator]
+    quote = re.sub(r"(?<=\d)\s*([./])\s*(?=\d)", r"\1", quote)
+    score = rf"(?<![\d./]){re.escape(number.strip())}(?![\d.])"
+    scale = r"(?:/\d+(?:\.\d+)?)?"
+    return not re.search(rf"{prefix}\s*{score}|{score}{scale}\s*(?:점\s*)?{suffix}", quote)
+
+
 def normalize_extraction(
     intermediate: dict,
     document_input: dict,
     *,
     date_candidate_policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
     source_trace: dict[str, int] | None = None,
+    evidence_trace: dict[str, EvidenceDiagnostic] | None = None,
 ) -> dict:
     """중간 JSON을 최종 fields 형식으로 변환한다.
 
@@ -1824,87 +1890,44 @@ def normalize_extraction(
                 )
 
             index = raw.get("paragraph_index")
+            raw_quote = raw.get("evidence_quote")
+            quote_length = len(raw_quote) if isinstance(raw_quote, str) else None
 
-            if (
-                type(index) is not int
-                or not 0 <= index < len(paragraphs)
-            ):
+            if type(index) is not int or not 0 <= index < len(paragraphs):
                 raise OutputValidationError(
-                    f"{label}: 유효한 "
-                    "paragraph_index가 필요합니다.",
+                    f"{label}: 유효한 paragraph_index가 필요합니다.",
                     reason="INVALID_PARAGRAPH_INDEX",
+                    diagnostic=EvidenceDiagnostic(
+                        field=field, item_index=number - 1,
+                        quote_length=quote_length,
+                        restoration_reason="invalid_input_paragraph_index",
+                    ),
                 )
 
-            paragraph = paragraphs[index]
-            raw_quote = raw.get("evidence_quote")
-
-            # 공백 차이는 허용하되, 결과에는 원문 그대로의 문자열을 쓴다.
-            quote = (
-                locate_text(paragraph["text"], raw_quote)
-                if isinstance(raw_quote, str)
-                else None
-            )
-
-            matches = []
-            paragraph_index_corrected = False
-
-            if quote is None and isinstance(raw_quote, str):
-                matches = [
-                    p_index
-                    for p_index, other in enumerate(paragraphs)
-                    if locate_text(other["text"], raw_quote) is not None
-                ]
-
-                # 인용이 다른 문단 한 곳에만 그대로 나타나면
-                # (문단 번호를 틀린 경우) 그 문단으로 바로잡는다.
-                # 인용문은 원문과 일치해야 하므로 정보가 늘어나지 않는다.
-                if len(matches) == 1:
-                    index = matches[0]
-                    paragraph_index_corrected = True
-                    paragraph = paragraphs[index]
-                    quote = locate_text(paragraph["text"], raw_quote)
-
-                    logger.info(
-                        "%s: paragraph_index를 %d(으)로 보정",
-                        label,
-                        index,
-                    )
-
-            if quote is None and field == "required_documents":
-                candidate_name = (raw.get("normalized_value") or {}).get("name") if isinstance(raw.get("normalized_value"), dict) else None
-                original = paragraph["text"]
-                if (isinstance(candidate_name, str) and candidate_name.strip()
-                    and candidate_name in original
-                    and isinstance(raw.get("source_value"), str)
-                    and raw["source_value"] in original):
-                    # 원문 문장 자체로 교체하며, 모델의 잘못된 인용은 검토 대상으로 남긴다.
-                    quote = original
-                    raw = deepcopy(raw)
-
-                    # 복구된 인용문만으로 서류 필수 여부를 확정할 수 없으므로
-                    # unknown으로 변경하고 사용자 검토를 요청한다.
-                    normalized = raw.get("normalized_value")
-                    if isinstance(normalized, dict):
-                        normalized["requiredness"] = "unknown"
-
-                    reasons_fix = raw.setdefault("review_reasons", [])
-                    if "normalization_uncertain" not in reasons_fix:
-                        reasons_fix.append("normalization_uncertain")
-
-                    raw["review_note"] = (
-                        (raw.get("review_note") or "")
-                        + " 원문과 불일치한 서류 인용을 원문 문장으로 보정했으며, "
-                        "서류 필수 여부는 재확인이 필요함."
-                    ).strip()
-
-            if quote is None:
-                # 문단 번호와 후보 번호만 안내한다 (원문 내용은 포함하지 않음).
+            match = resolve_evidence_quote(paragraphs, index, raw_quote)
+            if match.quote is None:
                 raise OutputValidationError(
-                    f"{label}: evidence_quote가 "
-                    "원문에 정확히 존재해야 합니다. "
-                    f"(paragraph_index={index}, "
-                    f"인용이 발견되는 문단: {matches or '없음'})",
+                    f"{label}: 원문에서 evidence_quote를 고유하게 확인할 수 없습니다.",
                     reason="QUOTE_NOT_IN_SOURCE",
+                    diagnostic=EvidenceDiagnostic(
+                        field=field, item_index=number - 1, input_paragraph_index=index,
+                        quote_length=quote_length, paragraph_length=len(paragraphs[index]["text"]),
+                        normalization_applied=match.normalization_applied,
+                        candidate_count=match.candidate_count,
+                        restoration_reason="ambiguous_match" if match.candidate_count > 1 else "no_match",
+                    ),
+                )
+
+            paragraph_index_corrected = match.paragraph_index != index
+            index = match.paragraph_index
+            paragraph = paragraphs[index]
+            quote = match.quote
+            if evidence_trace is not None:
+                evidence_trace[f"{prefix}-{number:03d}"] = EvidenceDiagnostic(
+                    field=field, item_index=number - 1, input_paragraph_index=index,
+                    quote_length=quote_length, paragraph_length=len(paragraph["text"]),
+                    normalization_applied=match.normalization_applied,
+                    candidate_count=match.candidate_count,
                 )
 
             # source_value는 반드시 실제 원문에 존재해야 한다.
@@ -1915,6 +1938,24 @@ def normalize_extraction(
 
             if isinstance(source_value, str):
                 matched_source = locate_text(paragraph["text"], source_value)
+                if matched_source is None:
+                    # Restrict canonical value recovery to the already verified quote.
+                    value_match = resolve_evidence_quote(
+                        [{"text": quote}], 0, source_value,
+                    )
+                    if value_match.candidate_count > 1:
+                        raise OutputValidationError(
+                            f"{label}: source_value의 원문 위치가 모호합니다.",
+                            reason="SOURCE_RESTORATION_FAILED",
+                            diagnostic=EvidenceDiagnostic(
+                                field=field, item_index=number - 1, input_paragraph_index=index,
+                                quote_length=quote_length, paragraph_length=len(paragraph["text"]),
+                                normalization_applied=value_match.normalization_applied,
+                                candidate_count=value_match.candidate_count,
+                                restoration_reason="ambiguous_value_location",
+                            ),
+                        )
+                    matched_source = value_match.quote
 
                 if matched_source is not None:
                     source_value = matched_source
@@ -2119,6 +2160,14 @@ def normalize_extraction(
                     )
 
                 normalized = None
+            if normalized is not None and _needs_image_gpa_review(
+                field, paragraph["source_location"], normalized, quote,
+            ):
+                if "normalization_uncertain" not in reasons:
+                    reasons.append("normalization_uncertain")
+                review_required = True
+                context_note = "OCR 인용만으로 평점의 비교 조건을 확인하기 어려워 원문 확인이 필요합니다."
+                note = f"{note.strip()} {context_note}" if isinstance(note, str) and note.strip() else context_note
             if source_trace is not None:
                 source_trace[f"{prefix}-{number:03d}"] = index
 
@@ -2143,6 +2192,7 @@ def normalize_extraction(
         paragraphs,
         source_trace=source_trace,
     )
+    _deduplicate_documents(output, source_trace)
     _complete_deadlines_from_actions(
         output,
         paragraphs,

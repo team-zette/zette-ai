@@ -6,7 +6,6 @@ import sys
 import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
-from difflib import SequenceMatcher
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -16,16 +15,16 @@ from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import best_match
 
 from evaluation.validators.validation_helpers import lint_answer
-from ai.document_obligation import supports_required
 from ai.extraction_errors import (
     EmptyResponseError,
+    EvidenceDiagnostic,
     ExecutionTimeoutError,
     ExtractionConfigError,
     ExtractionInputError,
     InferenceError,
     OutputValidationError,
 )
-from ai.extraction_normalizer import normalize_extraction
+from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_validator import (
     find_possible_omissions,
     validate_cross_field_consistency,
@@ -85,6 +84,16 @@ MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 MAX_ATTEMPTS = 3
 CALL_TIMEOUT_SEC = 30.0
+MIN_REGENERATION_SEC = 5.0
+RECOVERABLE_LINT_RULES = {
+    "UNKNOWN_DEPENDENCY", "MISSING_DATE_REVIEW_REASON", "MISSING_EVIDENCE_REVIEW_REASON",
+    "DATE_PRECISION_MISMATCH", "INVALID_DATE_BOUNDARY", "REVERSED_DATE_RANGE",
+    "POINT_DATE_BOUNDARIES_DIFFER", "INVALID_ITEM_PREFIX", "DUPLICATE_ITEM_ID",
+    "MISSING_ABSENCE_SCOPE", "NOT_APPLICABLE_NOT_EXCLUSIVE",
+    "ALTERNATIVE_SET_OPERATOR_MISMATCH", "ALTERNATIVE_ITEM_REQUIRED",
+    "ALTERNATIVE_BUNDLE_OPERATOR_MISMATCH", "ALTERNATIVE_CLAUSE_OPERATOR_MISMATCH",
+}
+RECOVERABLE_SCHEMA_RULES = {"required", "type", "enum", "const", "format", "anyOf", "oneOf"}
 
 RETURN_MARGIN_SEC = float(
     os.getenv("GEMINI_RETURN_MARGIN_SEC", "10")
@@ -249,15 +258,46 @@ def validate_extraction_result(result):
     )
 
     if validation_errors:
-        details = "\n".join(
-            _describe_schema_error(error)
-            for error in validation_errors[:10]
+        logging.warning(
+            "Schema validation failed: error_count=%d",
+            len(validation_errors),
         )
 
+        for error in validation_errors[:10]:
+            logging.warning(
+                "Schema violation: schema_path=%s, rule=%s",
+                ".".join(map(str, error.absolute_schema_path)),
+                error.validator,
+            )
+
+            pending = list(error.context)
+            logged_count = 0
+
+            while pending and logged_count < 15:
+                cause = pending.pop(0)
+
+                if cause.context:
+                    pending.extend(cause.context)
+                    continue
+
+                logging.warning(
+                    "Schema violation detail: schema_path=%s, rule=%s",
+                    ".".join(map(str, cause.absolute_schema_path)),
+                    cause.validator,
+                )
+
+                logged_count += 1
+
+        # unevaluatedProperties can be a consequence of a failed item branch.
+        violations = [error for error in validation_errors if error.validator != "unevaluatedProperties"]
+        violation = best_match(violations or validation_errors)
+        path = list(violation.absolute_path)
+        field = path[1] if len(path) >= 3 and path[0] == "fields" and path[1] in FIELDS else None
+        index = path[2] if field and type(path[2]) is int else None
         raise OutputValidationError(
-            "Gemini 응답이 JSON 스키마와 일치하지 않습니다.\n"
-            + details,
+            "Gemini 응답이 JSON 스키마와 일치하지 않습니다.",
             reason="SCHEMA_MISMATCH",
+            diagnostic=EvidenceDiagnostic(field=field, item_index=index, schema_rule=violation.validator),
         )
 
     lint_errors = lint_answer(
@@ -266,6 +306,7 @@ def validate_extraction_result(result):
     )
 
     if lint_errors:
+        issue = lint_errors[0]
         details = "\n".join(
             f"- {error}"
             for error in lint_errors[:10]
@@ -275,6 +316,11 @@ def validate_extraction_result(result):
             "Gemini 응답이 의미 검증을 통과하지 못했습니다.\n"
             + details,
             reason="LINT_FAILED",
+            diagnostic=EvidenceDiagnostic(
+                lint_rule_id=getattr(issue, "rule_id", None),
+                field=getattr(issue, "field", None),
+                item_index=getattr(issue, "item_index", None),
+            ),
         )
 
     return result
@@ -368,18 +414,21 @@ def build_usage_summary(response, elapsed):
 
     if usage is not None:
         summary["input_tokens"] = usage.prompt_token_count
-        summary["output_tokens"] = (
-            usage.candidates_token_count or 0
-        )
-        summary["thinking_tokens"] = (
-            getattr(usage, "thoughts_token_count", None) or 0
-        )
+        summary["output_tokens"] = getattr(usage, "candidates_token_count", None)
+        summary["thinking_tokens"] = getattr(usage, "thoughts_token_count", None)
         summary["total_tokens"] = usage.total_token_count
+        # A complete token total can establish zero residual thinking tokens.
+        if (summary["thinking_tokens"] is None
+                and all(type(summary[key]) is int for key in ("input_tokens", "output_tokens", "total_tokens"))
+                and summary["input_tokens"] + summary["output_tokens"] == summary["total_tokens"]):
+            summary["thinking_tokens"] = 0
 
         price_in = os.getenv("GEMINI_PRICE_INPUT_PER_M")
         price_out = os.getenv("GEMINI_PRICE_OUTPUT_PER_M")
 
-        if price_in and price_out and summary["input_tokens"] is not None:
+        if price_in and price_out and all(
+            type(summary[key]) is int for key in ("input_tokens", "output_tokens", "thinking_tokens")
+        ):
             billed_output = (
                 summary["output_tokens"]
                 + summary["thinking_tokens"]
@@ -509,7 +558,7 @@ def save_success_output(result, example_id, *, artifact_scope=None):
 # 9. Gemini JSON 응답 파싱
 # =========================================================
 
-def parse_gemini_json(response_text):
+def parse_gemini_json(response_text, *, on_repair=None):
     """
     Gemini 응답을 JSON으로 파싱한다.
 
@@ -535,6 +584,8 @@ def parse_gemini_json(response_text):
                     "WARNING: JSON 끝의 불필요한 "
                     "닫는 중괄호 1개를 제거했습니다."
                 )
+                if on_repair is not None:
+                    on_repair(original_error.pos)
 
                 return recovered
 
@@ -578,23 +629,7 @@ def _mark_repaired(item, field_label, note):
 
 
 def repair_document_quotes(intermediate, document_input):
-    """
-    Gemini의 서류 인용 오탈자를 제한적으로 복구한다.
-    복구한 항목에는 서류·행동 모두 수동 검토 사유를 남긴다.
-
-    복구 대상:
-    - required_documents 항목
-    - 인용문과 원문 문단의 길이가 같음
-    - 한 글자 치환 1건
-    - 서류 이름과 source_value가 원문에 존재
-    - 필수 서류인 경우 제출 의무 표현이 원문에 존재
-
-    복구 불가:
-    - 날짜/숫자 변경
-    - 여러 글자 변경
-    - 문단 위치 오류
-    - 의미를 뒷받침할 수 없는 인용
-    """
+    """원문 인용이 확인된 실행사항의 source_value만 보정한다."""
 
     fields = intermediate.get("fields", {})
     paragraphs = document_input.get("paragraphs", [])
@@ -618,126 +653,6 @@ def repair_document_quotes(intermediate, document_input):
         raise OutputValidationError(
             "required_documents와 required_actions는 배열이어야 합니다.",
             reason="INVALID_STRUCTURE",
-        )
-
-    for item_index, item in enumerate(items):
-        if not isinstance(item, dict):
-            continue
-
-        index = item.get("paragraph_index")
-        quote = item.get("evidence_quote")
-
-        if (
-            not isinstance(index, int)
-            or isinstance(index, bool)
-            or index < 0
-            or index >= len(paragraphs)
-        ):
-            continue
-
-        if not isinstance(quote, str) or not quote:
-            continue
-
-        paragraph_data = paragraphs[index]
-
-        if not isinstance(paragraph_data, dict):
-            continue
-
-        paragraph = paragraph_data.get("text", "")
-
-        if not isinstance(paragraph, str) or not paragraph:
-            continue
-
-        # 원문에 정확하게 존재하면 수정하지 않는다.
-        if quote in paragraph:
-            continue
-
-        # 이번에는 인용문이 문단 전체와
-        # 같은 길이인 경우만 복구한다.
-        if len(quote) != len(paragraph):
-            continue
-
-        matcher = SequenceMatcher(
-            None,
-            quote,
-            paragraph,
-            autojunk=False,
-        )
-
-        changes = [
-            opcode
-            for opcode in matcher.get_opcodes()
-            if opcode[0] != "equal"
-        ]
-
-        # 차이가 정확히 한 구간이어야 한다.
-        if len(changes) != 1:
-            continue
-
-        tag, i1, i2, j1, j2 = changes[0]
-
-        # 한 글자 치환 1건만 허용한다.
-        if (
-            tag != "replace"
-            or i2 - i1 != 1
-            or j2 - j1 != 1
-        ):
-            continue
-
-        # 숫자가 변경된 경우 복구하지 않는다.
-        if (
-            quote[i1].isdigit()
-            or paragraph[j1].isdigit()
-        ):
-            continue
-
-        normalized = item.get("normalized_value")
-
-        if not isinstance(normalized, dict):
-            continue
-
-        document_name = normalized.get("name")
-        source_value = item.get("source_value")
-
-        if (
-            not isinstance(document_name, str)
-            or not document_name
-            or document_name not in paragraph
-            or not isinstance(source_value, str)
-            or not source_value
-            or source_value not in paragraph
-        ):
-            continue
-
-        requiredness = normalized.get("requiredness")
-
-        # 필수 서류인 경우 제출 의무의 근거도 확인한다.
-        # '제출해야 하는 서류가 아닙니다'처럼 부정 표현이 있으면 복구하지 않는다.
-        if requiredness == "required" and not supports_required(
-            paragraph,
-            document_name,
-        ):
-            continue
-
-        # 실제 문단으로 교체한다.
-        old_quote = item["evidence_quote"]
-        item["evidence_quote"] = paragraph
-
-        # 자동 복구 사실을 숨기지 않고 검토 대상으로 남긴다.
-        _mark_repaired(
-            item,
-            f"required_documents[{item_index}]",
-            "원문과 한 글자 다른 서류 인용을 원문 문단으로 보정했습니다. "
-            "서류명과 제출 조건이 원문과 일치하는지 확인이 필요합니다.",
-        )
-
-        logging.info(
-            "Quote repaired for required_documents[%d], "
-            "paragraph_index=%d, old_length=%d, new_length=%d",
-            item_index,
-            index,
-            len(old_quote),
-            len(paragraph),
         )
 
     # required_actions의 source_value가 원문에 없는 경우 복구
@@ -869,6 +784,7 @@ def _process_response(
     *,
     hybrid=False,
     debug_artifact_scope=None,
+    on_json_repair=None,
 ):
     """응답 파싱 → 인용 복구 → 정규화 → 검증."""
 
@@ -887,7 +803,7 @@ def _process_response(
 
     # 2. JSON 파싱
     try:
-        intermediate = parse_gemini_json(response.text)
+        intermediate = parse_gemini_json(response.text, on_repair=on_json_repair)
 
     except json.JSONDecodeError as exc:
         save_debug_response(
@@ -900,6 +816,7 @@ def _process_response(
         raise OutputValidationError(
             "Gemini 응답이 올바른 JSON 형식이 아닙니다.",
             reason="INVALID_JSON",
+            diagnostic=EvidenceDiagnostic(json_error_offset=exc.pos),
         ) from exc
 
     # JSON 최상위 값은 반드시 객체여야 한다.
@@ -923,11 +840,12 @@ def _process_response(
         )
         merged = None
         source_trace: dict[str, int] = {}
+        evidence_trace: dict[str, EvidenceDiagnostic] = {}
 
         if hybrid:
             from ai.extraction_merger import merge_extraction
 
-            merged = merge_extraction(intermediate, document_input)
+            merged = merge_extraction(intermediate, document_input, evidence_trace=evidence_trace)
             result = merged.result
             source_trace = merged.source_trace or {}
         else:
@@ -935,6 +853,7 @@ def _process_response(
                 intermediate,
                 document_input,
                 source_trace=source_trace,
+                evidence_trace=evidence_trace,
             )
 
         validate_extraction_result(result)
@@ -960,6 +879,7 @@ def _process_response(
                 result,
                 source_adapter,
                 source_trace=source_trace,
+                evidence_trace=evidence_trace,
             )
             validate_extraction_result(result)
             validate_cross_field_consistency(result)
@@ -1000,6 +920,18 @@ def _process_response(
 # 13. Gemini API 호출
 # =========================================================
 
+def _can_regenerate(exc: OutputValidationError) -> bool:
+    diagnostic = exc.diagnostic or EvidenceDiagnostic()
+    if exc.reason == "INVALID_JSON":
+        return True
+    if exc.reason == "QUOTE_NOT_IN_SOURCE":
+        # A longer exact quote can disambiguate existing text. Missing text cannot.
+        return diagnostic.restoration_reason == "ambiguous_match" and (diagnostic.candidate_count or 0) > 1
+    if exc.reason == "SCHEMA_MISMATCH":
+        return diagnostic.item_index is not None and diagnostic.schema_rule in RECOVERABLE_SCHEMA_RULES
+    return exc.reason == "LINT_FAILED" and diagnostic.lint_rule_id in RECOVERABLE_LINT_RULES
+
+
 def extract_information_with_metadata(
     document_input,
     system_instruction,
@@ -1011,6 +943,7 @@ def extract_information_with_metadata(
     model_id=None,
     return_margin_sec=None,
     debug_artifact_scope=None,
+    diagnostic_observer=None,
 ):
     """
     정보를 추출하고 (결과, 실행 메타데이터)를 반환한다.
@@ -1066,20 +999,47 @@ def extract_information_with_metadata(
     )
 
     api_calls = 0
-    observed_input_tokens = []
+    usage_totals = {}
+    usage_counts = {}
+    retry_counts = {"server_error": 0, "output_regeneration": 0}
+    call_type = "initial"
+    selected_model = model_id or MODEL
 
-    def preserve_attempt_metadata(exc, selected_model=None):
-        known = len(observed_input_tokens)
-        exc.inference_metadata = {
-            "model": selected_model or model_id or MODEL if api_calls else None,
+    def metadata():
+        known = usage_counts.get("input_tokens", 0)
+        return {
+            "model": selected_model if api_calls else None,
             "attempts": api_calls,
-            "usage": {"input_tokens": sum(observed_input_tokens)} if known else {},
+            "internal_retries": sum(retry_counts.values()),
+            "retry_counts": dict(retry_counts),
+            "usage": {key: round(value, 6) if key == "estimated_cost_usd" else value
+                      for key, value in usage_totals.items()},
+            "usage_observed_calls": dict(usage_counts),
             "usage_status": (
                 "complete" if known == api_calls and api_calls
                 else "partial" if known else "not_available"
             ),
         }
+
+    def observe(outcome, exc=None, *, retry_type=None):
+        if diagnostic_observer is not None:
+            left = _seconds_left(deadline)
+            diagnostic_observer(outcome, {
+                **metadata(), "gemini_attempt_number": api_calls or None,
+                "call_type": call_type, "next_retry_type": retry_type,
+                "remaining_ms": max(0, int(left * 1000)) if left is not None else None,
+            }, exc)
+
+    def preserve_attempt_metadata(exc, _selected_model=None):
+        exc.inference_metadata = metadata()
+        observe("failed", exc)
         return exc
+
+    def observe_json_repair(offset):
+        observe("repaired_locally", OutputValidationError(
+            "Extra closing brace removed", reason="INVALID_JSON",
+            diagnostic=EvidenceDiagnostic(json_error_offset=offset),
+        ))
 
     for attempt in range(MAX_ATTEMPTS):
         try:
@@ -1104,13 +1064,19 @@ def extract_information_with_metadata(
                 f"({attempt + 1}/{MAX_ATTEMPTS})"
             )
 
-            selected_model = model_id or MODEL
+            if call_type != "initial":
+                retry_counts[call_type] += 1
             api_calls += 1
             response = client.models.generate_content(
                 model=selected_model,
                 contents=contents,
                 config=types.GenerateContentConfig(
-                    system_instruction=full_instruction,
+                    system_instruction=(
+                        full_instruction + "\nRegenerate the entire JSON using the required schema. "
+                        "Check every field and use only exact, uniquely locatable source quotes. "
+                        "Do not infer missing evidence."
+                        if retry_counts["output_regeneration"] else full_instruction
+                    ),
                     response_mime_type="application/json",
                     temperature=0,
                 ),
@@ -1164,7 +1130,9 @@ def extract_information_with_metadata(
                 ), selected_model) from exc
 
             print(f"{wait_seconds}초 후 재시도...")
-
+            observe("retry_scheduled", InferenceError("Server failure", reason="SERVER_ERROR"),
+                    retry_type="server_error")
+            call_type = "server_error"
             time.sleep(wait_seconds)
             continue
 
@@ -1182,8 +1150,11 @@ def extract_information_with_metadata(
         elapsed = time.perf_counter() - start
 
         usage = print_usage(response, elapsed)
-        if isinstance(usage, dict) and type(usage.get("input_tokens")) is int:
-            observed_input_tokens.append(usage["input_tokens"])
+        for key in ("input_tokens", "output_tokens", "thinking_tokens", "total_tokens", "estimated_cost_usd"):
+            value = usage.get(key)
+            if type(value) is int or (key == "estimated_cost_usd" and type(value) is float):
+                usage_totals[key] = usage_totals.get(key, 0) + value
+                usage_counts[key] = usage_counts.get(key, 0) + 1
 
         try:
             result = _process_response(
@@ -1193,33 +1164,28 @@ def extract_information_with_metadata(
                 source_adapter=source_adapter,
                 hybrid=hybrid,
                 debug_artifact_scope=debug_artifact_scope,
+                on_json_repair=observe_json_repair,
             )
         except OutputValidationError as exc:
-            exc.inference_metadata = {
-                "model": selected_model,
-                "attempts": api_calls,
-                "usage": {"input_tokens": sum(observed_input_tokens)} if observed_input_tokens else {},
-                "usage_status": (
-                    "complete" if len(observed_input_tokens) == api_calls
-                    else "partial" if observed_input_tokens else "not_available"
-                ),
-            }
+            if not _can_regenerate(exc):
+                outcome = "not_recoverable"
+            elif retry_counts["output_regeneration"] or api_calls >= MAX_ATTEMPTS:
+                outcome = "retry_limit"
+            else:
+                left = _seconds_left(deadline)
+                if left is not None and left - effective_return_margin_sec >= MIN_REGENERATION_SEC:
+                    observe("retry_scheduled", exc, retry_type="output_regeneration")
+                    call_type = "output_regeneration"
+                    continue
+                outcome = "insufficient_time"
+            exc.inference_metadata = metadata()
+            observe(outcome, exc)
             raise
+        except EmptyResponseError as exc:
+            raise preserve_attempt_metadata(exc)
 
-        metadata = {
-            "model": selected_model,
-            "attempts": api_calls,
-            "usage": {
-                **(usage if isinstance(usage, dict) else {}),
-                "input_tokens": sum(observed_input_tokens) if observed_input_tokens else None,
-            },
-            "usage_status": (
-                "complete" if len(observed_input_tokens) == api_calls
-                else "partial" if observed_input_tokens else "not_available"
-            ),
-        }
-
-        return result, metadata
+        observe("succeeded")
+        return result, metadata()
 
     raise InferenceError(
         "Gemini 정보 추출에 실패했습니다.",

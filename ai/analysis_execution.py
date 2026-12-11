@@ -8,13 +8,17 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+import json
+import logging
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 from typing import Any, Mapping
+from uuid import UUID, uuid4
 
 from ai.extraction_errors import (
+    EvidenceDiagnostic,
     ExecutionTimeoutError,
     ExtractionConfigError,
     ExtractionError,
@@ -22,8 +26,14 @@ from ai.extraction_errors import (
     InferenceError,
     OutputValidationError,
 )
+from ai.extraction_normalizer import FIELDS
+from ai.omission_detection import is_not_found, missing_field_signals
 from ai.gemini_extractor import MODEL, RETURN_MARGIN_SEC, extract_information_with_metadata
+from ai.document_title import extract_document_title
+from ai.document_statistics import build_document_statistics
 from ai.result_contract import (
+    build_deployed_success_envelope,
+    build_deployed_failure_envelope,
     build_failure_envelope,
     build_legacy_failure_envelope,
     build_legacy_success_envelope,
@@ -51,6 +61,56 @@ STAGES = (
     "inference",
     "output_validation",
 )
+
+
+def _log_identifier(value: object) -> str | None:
+    """Log only numeric BE identifiers and UUIDs, not arbitrary request strings."""
+    if not isinstance(value, str):
+        return None
+    if len(value) <= 20 and value.isascii() and value.isdecimal():
+        return value
+    if len(value) == 36:
+        try:
+            return str(UUID(value))
+        except ValueError:
+            pass
+    return None
+
+
+def _log_output_validation_failure(
+    exc: OutputValidationError,
+    stage: str,
+    request_context: Mapping[str, Any],
+    execution_id: str,
+    *,
+    outcome: str | None = None,
+    metadata: Mapping[str, Any] | None = None,
+) -> None:
+    diagnostic = asdict(exc.diagnostic or EvidenceDiagnostic())
+    if diagnostic["field"] not in FIELDS:
+        diagnostic["field"] = None
+    logging.getLogger(__name__).warning(
+        "ai_output_validation_failed %s",
+        json.dumps({
+            "analysis_job_id": _log_identifier(request_context.get("analysis_job_id")),
+            "attempt_id": _log_identifier(request_context.get("attempt_id")),
+            "ai_execution_id": execution_id,
+            "failed_stage": stage,
+            "validation_step": (
+                "source_restoration" if exc.reason == "SOURCE_RESTORATION_FAILED"
+                else "quote_matching" if exc.reason in {"QUOTE_NOT_IN_SOURCE", "INVALID_PARAGRAPH_INDEX"}
+                else "schema" if exc.reason == "SCHEMA_MISMATCH"
+                else "semantic_lint" if exc.reason == "LINT_FAILED"
+                else "json_parsing" if exc.reason == "INVALID_JSON"
+                else "output_validation"
+            ),
+            "error_code": exc.code,
+            "reason": exc.reason,
+            "recovery_outcome": outcome,
+            **diagnostic,
+            **(metadata or {}),
+        }, separators=(",", ":")),
+    )
 
 
 def _now() -> datetime:
@@ -198,11 +258,17 @@ def _failure_envelope(
     stages: dict[str, dict[str, Any]],
     inference_metadata: Mapping[str, Any] | None = None,
     current_contract_enabled: bool,
+    deployed_contract_enabled: bool = False,
 ) -> dict[str, Any]:
     failed_stage = error["failed_stage"]
     if stages[failed_stage]["status"] == "not_started":
         stages[failed_stage] = {"status": "failed", "duration_ms": 0}
-    builder = build_failure_envelope if current_contract_enabled else build_legacy_failure_envelope
+    if current_contract_enabled:
+        builder = build_failure_envelope
+    elif deployed_contract_enabled:
+        builder = build_deployed_failure_envelope
+    else:
+        builder = build_legacy_failure_envelope
     return builder(
         request_context=request_context,
         file_metadata=file_metadata,
@@ -231,6 +297,7 @@ def execute_document_analysis(
     hybrid: bool = False,
     model_id: str | None = None,
     current_contract_enabled: bool = False,
+    deployed_contract_enabled: bool = False,
 ) -> dict[str, Any]:
     """현재 구현 범위의 동기 실행 경로를 성공 또는 실패 봉투로 반환한다.
 
@@ -242,6 +309,24 @@ def execute_document_analysis(
     만료된 뒤에는 새 단계나 모델 호출을 시작하지 않는다.
     """
     started_monotonic = perf_counter()
+    execution_id = _log_identifier(request_context.get("ai_execution_id")) or str(uuid4())
+
+    def observe_inference(outcome, metadata, exc):
+        if isinstance(exc, OutputValidationError):
+            _log_output_validation_failure(
+                exc, "inference", request_context, execution_id, outcome=outcome, metadata=metadata,
+            )
+            exc.diagnostic_logged = True
+            return
+        logging.getLogger("uvicorn.error").info("ai_inference_attempt %s", json.dumps({
+            "analysis_job_id": _log_identifier(request_context.get("analysis_job_id")),
+            "attempt_id": _log_identifier(request_context.get("attempt_id")),
+            "ai_execution_id": execution_id,
+            "failed_stage": "inference" if exc is not None else None,
+            "reason": exc.reason if isinstance(exc, ExtractionError) else None,
+            "recovery_outcome": outcome,
+            **metadata,
+        }, separators=(",", ":")))
     started_at = _now()
     stages = _blank_stages()
     stage_start = perf_counter()
@@ -251,6 +336,11 @@ def execute_document_analysis(
     try:
         if type(current_contract_enabled) is not bool:
             raise ExtractionInputError("current_contract_enabled는 불리언이어야 합니다.")
+        if type(deployed_contract_enabled) is not bool:
+            raise ExtractionInputError("Invalid deployed contract flag.")
+        if current_contract_enabled and deployed_contract_enabled:
+            raise ExtractionInputError("Conflicting contract flags.")
+
         effective_config = replace(
             input_config,
             partial_coverage_contract_enabled=(
@@ -302,6 +392,7 @@ def execute_document_analysis(
                 started_monotonic=started_monotonic,
                 stages=stages,
                 current_contract_enabled=current_contract_enabled,
+                deployed_contract_enabled=deployed_contract_enabled,
             )
         ocr_attempted, ocr_duration_ms = _ocr_measurement(parsed)
         ocr_duration_ms = min(ocr_duration_ms, stages["parsing"]["duration_ms"])
@@ -315,6 +406,7 @@ def execute_document_analysis(
                 started_monotonic=started_monotonic,
                 stages=stages,
                 current_contract_enabled=current_contract_enabled,
+                deployed_contract_enabled=deployed_contract_enabled,
             )
         if ocr_attempted:
             stages["ocr"] = {"status": "completed", "duration_ms": ocr_duration_ms}
@@ -324,8 +416,9 @@ def execute_document_analysis(
         current_stage = "preprocessing"
         stage_start = perf_counter()
         remaining_seconds(deadline, return_margin_sec=effective_return_margin_sec)
+        common_document = build_common_document(parsed)
         adapted = adapt_extraction_input(
-            build_common_document(parsed),
+            common_document,
             document_id=document_id,
             config=replace(effective_config, deadline_exceeded=False),
         )
@@ -343,6 +436,7 @@ def execute_document_analysis(
                 started_monotonic=started_monotonic,
                 stages=stages,
                 current_contract_enabled=current_contract_enabled,
+                deployed_contract_enabled=deployed_contract_enabled,
             )
 
         remaining_seconds(deadline, return_margin_sec=effective_return_margin_sec)
@@ -362,6 +456,7 @@ def execute_document_analysis(
             source_adapter=adapted,
             hybrid=hybrid,
             model_id=model_id,
+            diagnostic_observer=observe_inference,
         )
         fields = result.result["fields"] if hybrid else result["fields"]
 
@@ -369,6 +464,17 @@ def execute_document_analysis(
         stages["inference"] = {"status": "completed", "duration_ms": _duration_ms(stage_start)}
         current_stage = "output_validation"
         stage_start = perf_counter()
+        signals = missing_field_signals(fields, adapted.document_input)
+        if signals:
+            logging.getLogger(__name__).warning("ai_extraction_omission_suspected %s", json.dumps({
+                "analysis_job_id": _log_identifier(request_context.get("analysis_job_id")),
+                "attempt_id": _log_identifier(request_context.get("attempt_id")),
+                "ai_execution_id": execution_id,
+                "reason": ("ALL_NOT_FOUND_WITH_SOURCE_CANDIDATES"
+                           if all(is_not_found(fields, field) for field in FIELDS)
+                           else "FIELD_NOT_FOUND_WITH_SOURCE_CANDIDATES"),
+                "candidate_input_indices": signals,
+            }, separators=(",", ":")))
         output_stages = {
             **stages,
             "output_validation": {"status": "completed", "duration_ms": 0},
@@ -388,6 +494,55 @@ def execute_document_analysis(
                 review_sources=collect_verified_review_sources({"fields": fields}, adapted),
                 execution_metadata=execution_metadata,
             )
+        elif deployed_contract_enabled:
+            document_title = None
+            document_statistics = {
+                "page_count": None,
+                "table_count": None,
+                "paragraph_count": None,
+                "ocr_page_count": None,
+            }
+
+            try:
+                candidate = extract_document_title(common_document)
+                if (
+                    isinstance(candidate, str)
+                    and candidate.strip()
+                    and len(candidate) <= 255
+                ):
+                    document_title = candidate.strip()
+            except Exception as exc:
+                logging.warning(
+                    "Document title extraction failed: %s",
+                    type(exc).__name__,
+                )
+
+            try:
+                candidate_statistics = build_document_statistics(
+                    parsed,
+                    adapted.document_input,
+                )
+
+                if isinstance(candidate_statistics, Mapping):
+                    for key in document_statistics:
+                        value = candidate_statistics.get(key)
+
+                        if type(value) is int and value >= 0:
+                            document_statistics[key] = value
+            except Exception as exc:
+                logging.warning(
+                    "Document statistics failed: %s",
+                    type(exc).__name__,
+                )
+
+            envelope = build_deployed_success_envelope(
+                request_context=request_context,
+                file_metadata=file_metadata,
+                fields=fields,
+                execution_metadata=execution_metadata,
+                document_title=document_title,
+                document_statistics=document_statistics,
+            )
         else:
             envelope = build_legacy_success_envelope(
                 request_context=request_context,
@@ -395,6 +550,10 @@ def execute_document_analysis(
                 fields=fields,
                 execution_metadata=execution_metadata,
             )
+        remaining_seconds(
+            deadline,
+            return_margin_sec=effective_return_margin_sec,
+        )
         output_duration_ms = _duration_ms(stage_start)
         envelope["execution_metadata"]["stage_durations"]["output_validation"] = {
             "status": "completed",
@@ -405,6 +564,8 @@ def execute_document_analysis(
         return envelope
     except Exception as exc:
         failed_stage = current_stage
+        if isinstance(exc, OutputValidationError) and not getattr(exc, "diagnostic_logged", False):
+            _log_output_validation_failure(exc, failed_stage, request_context, execution_id)
         if isinstance(exc, ExtractionConfigError):
             # 모델 호출 전에 발견된 서비스 설정 오류는 추론 시도로 세지 않는다.
             failed_stage = "preprocessing"
@@ -424,4 +585,5 @@ def execute_document_analysis(
             stages=stages,
             inference_metadata=inference_metadata,
             current_contract_enabled=current_contract_enabled,
+            deployed_contract_enabled=deployed_contract_enabled,
         )

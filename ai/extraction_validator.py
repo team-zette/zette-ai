@@ -21,7 +21,7 @@ from ai.schedule_context import (
     referenced_paragraphs,
 )
 from ai.text_utils import contains_text
-from ai.date_value_utils import canonical_iso, iso_equal
+from ai.date_value_utils import canonical_iso, iso_equal, range_end_value
 from extraction.merge_policy import DateCandidatePolicy
 
 MIN_QUOTE_LENGTH = 2
@@ -423,29 +423,35 @@ def _date_candidate_errors(
                 or index in references
             ]
 
+            review_reasons = item.get("review_reasons", [])
+            review_first_uncertain = (
+                policy == DateCandidatePolicy.REVIEW_FIRST
+                and isinstance(review_reasons, list)
+                and "normalization_uncertain" in review_reasons
+            )
+            # An unresolved value makes no date claim. Another paragraph's
+            # unresolved candidate is not evidence of a location mismatch.
+            if review_first_uncertain and value.get("date_type") == "ambiguous":
+                continue
+
             same_value = [
                 (index, text)
                 for index, text, candidate_value in grounded
                 if _date_value_matches(
                     value,
-                    candidate_value,
+                    range_end_value(candidate_value)
+                    if policy == DateCandidatePolicy.REVIEW_FIRST
+                    and field in {"final_deadlines", "required_actions"}
+                    and value.get("date_type") != "date_range"
+                    and index == item_index and contains_text(quote, text)
+                    else candidate_value,
                     policy=policy,
                     allow_deadline_boundary=field in {"final_deadlines", "required_actions"},
                 )
             ]
 
             if not same_value:
-                review_reasons = item.get("review_reasons", [])
-                review_first_allowed = (
-                    policy == DateCandidatePolicy.REVIEW_FIRST
-                    and isinstance(review_reasons, list)
-                    and "normalization_uncertain" in review_reasons
-                    and (
-                        value.get("date_type") == "ambiguous"
-                        or not at_evidence
-                    )
-                )
-                if review_first_allowed:
+                if review_first_uncertain and not at_evidence:
                     continue
                 errors.append(
                     f"{item_id}: 날짜 후보와 추출 결과가 일치하지 않습니다."
