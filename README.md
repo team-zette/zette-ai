@@ -71,11 +71,14 @@ python main.py
 python evaluation/validators/validate_examples.py
 ```
 
-실제 데이터셋 검증에는 Git에서 제외된 원본 12건과 정답 라벨 12건이
-필요합니다.
+기존 13건·325기록을 보존하고 승인 정정·제외를 반영한 제한 파일럿의
+품질 대상 318항목을 동결했습니다. 최초 실측과 감사 보고는 완료했으며,
+문서 전체 확정과 평가 범위 승인은 구분합니다. 원본·라벨·상세 결과는 Git에서 제외합니다.
+완료 범위는 [`task13_plan.md`](task13_plan.md), 후속 개선 계획은
+[`task18_plan.md`](task18_plan.md)를 참고하세요.
 
 ```bash
-python evaluation/validators/validate_dataset.py
+python evaluation/validators/validate_dataset.py --allow-expansion
 ```
 
 ## AI 모듈 계약
@@ -92,7 +95,7 @@ python evaluation/validators/validate_dataset.py
 Gemini 문맥 판단용 핵심 지침과 입력·출력 책임 경계는
 [`docs/extraction_prompt.md`](docs/extraction_prompt.md)의 프롬프트 v1에
 정리되어 있습니다. 합성 예상 응답 3건의 오프라인 정합성 점검 결과와 실제 호출
-검증 항목도 포함합니다. 실제 Gemini 호출·추출 성능 검증은 후속 작업입니다.
+검증 항목도 포함합니다. 최초 제한 Gemini 실측·검토는 완료했으며, 개선 후 전체 회귀와 통합 검증은 태스크 19에서 수행합니다.
 여섯 핵심 필드의 규칙 처리·Gemini 문맥 판단·공동 확인 책임과 근거·검토 신호는
 같은 문서의 [필드별 처리 분기표](docs/extraction_prompt.md#필드별-규칙gemini-처리-분기표)에 정리되어 있습니다.
 문단 문자열에서 날짜·기간 후보를 추출하는 [규칙 PoC와 합성 63사례 시험 결과](docs/extraction_prompt.md#날짜기간-규칙-추출-poc)도 확인할 수 있습니다.

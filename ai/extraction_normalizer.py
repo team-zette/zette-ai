@@ -369,6 +369,9 @@ def _align_date_with_candidates(
     """
     value = deepcopy(value)
 
+    if policy == DateCandidatePolicy.MODEL_ONLY:
+        return value
+
     candidates = document_input.get("date_candidates", [])
 
     if not isinstance(candidates, list):
@@ -1824,11 +1827,12 @@ def normalize_extraction(
             reason="MISSING_FIELDS",
         )
 
-    intermediate = _resolve_conflicting_dates(
-        intermediate,
-        document_input,
-        date_candidate_policy,
-    )
+    if date_candidate_policy != DateCandidatePolicy.MODEL_ONLY:
+        intermediate = _resolve_conflicting_dates(
+            intermediate,
+            document_input,
+            date_candidate_policy,
+        )
     fields = intermediate["fields"]
 
     output = {"fields": {}}

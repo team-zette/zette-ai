@@ -131,3 +131,99 @@ def test_missing_private_files_fail_without_path_disclosure(tmp_path, monkeypatc
     output = capsys.readouterr().out
     assert "private-secret-name" not in output
     assert all(r["status"] == "failed" for r in json.loads(output)["documents"])
+
+
+def evidence_label(quote="합성 원문", **location):
+    return {"fields": {"eligibility_conditions": [{
+        "evidence_quote": quote,
+        "source_location": {"locator_type": "document_text", "section": "Section0",
+                            "paragraph_index": 0, **location},
+    }]}}
+
+
+@pytest.mark.parametrize("quote, location, category", [
+    ("합성 원문", {}, "quote_at_locator"),
+    ("합성 원문", {"paragraph_index": 20}, "quote_elsewhere"),
+    ("합성 원문", {"section": None}, "quote_without_checkable_locator"),
+    ("다른 합성 인용", {}, "quote_not_found"),
+    ("외부 합성 인용", {"locator_type": "web_context"}, "external_context"),
+    (None, {}, "no_quote"),
+])
+def test_label_evidence_categories_are_diagnostics_without_quotes(quote, location, category):
+    report = validator.audit_label_evidence(parsed("합성  원문"), evidence_label(quote, **location))
+    assert report["categories"] == {category: 1}
+    assert report["items"] == 1
+    assert report["ocr_cer"] is None
+    assert report["human_review_status"] == "unconfirmed"
+    assert "합성" not in json.dumps(report, ensure_ascii=False)
+
+
+def test_label_evidence_parse_failure_keeps_items_in_denominator():
+    result = validator.audit_label_evidence({"status": "failure"}, evidence_label())
+    assert result["items"] == 1
+    assert result["categories"] == {"parse_failed": 1}
+
+
+def test_label_evidence_resolves_docx_cell_parent(tmp_path):
+    document = Document()
+    document.add_table(rows=1, cols=2).cell(0, 1).text = "합성 원문"
+    path = tmp_path / "synthetic.docx"
+    document.save(path)
+    source = parse_document(str(path))
+    label = evidence_label(locator_type="document_table", table_index=0, cell="B1", paragraph_index=None)
+    assert validator.audit_label_evidence(source, label)["categories"] == {"quote_at_locator": 1}
+    label["fields"]["eligibility_conditions"][0]["source_location"]["cell"] = "A1"
+    assert validator.audit_label_evidence(source, label)["categories"] == {"quote_elsewhere": 1}
+
+
+def test_label_evidence_resolves_merged_docx_cell_ranges(tmp_path):
+    document = Document()
+    table = document.add_table(rows=1, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "합성 원문"
+    path = tmp_path / "merged.docx"
+    document.save(path)
+    source = parse_document(str(path))
+    for address in ("A1", "B1", "A1:B1"):
+        label = evidence_label(locator_type="docx_table_cell", table_index=0,
+                               cell=address, paragraph_index=None)
+        assert validator.audit_label_evidence(source, label)["categories"] == {"quote_at_locator": 1}
+    label["fields"]["eligibility_conditions"][0]["source_location"]["cell"] = "C1"
+    assert validator.audit_label_evidence(source, label)["categories"] == {"quote_elsewhere": 1}
+
+
+@pytest.mark.parametrize("unit", ["pixel", "percent"])
+def test_label_evidence_image_center_region(unit):
+    source = {"status": "success", "file_type": "image", "result": {
+        "coordinate_system": {"width": 100, "height": 200, "unit": "pixel", "space": "original_image"},
+        "blocks": [{"text": "합성 원문", "bbox": [10, 20, 50, 40]}],
+    }}
+    region = {"x": 0, "y": 0, "width": 100, "height": 200 if unit == "pixel" else 100, "unit": unit}
+    label = evidence_label(locator_type="image_region", image_region=region)
+    assert validator.audit_label_evidence(source, label)["categories"] == {"quote_at_locator": 1}
+    region["x"] = 90
+    assert validator.audit_label_evidence(source, label)["categories"] == {"quote_elsewhere": 1}
+
+
+def test_private_file_rejects_symlink_and_escape(tmp_path):
+    root = tmp_path / "originals"
+    root.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}")
+    link = root / "source.json"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="unsafe_private_path"):
+        validator._private_file(link, root)
+    with pytest.raises(ValueError, match="unsafe_private_path"):
+        validator._private_file(outside, root)
+
+
+def test_duplicate_registry_ids_are_not_silently_deduplicated(tmp_path, monkeypatch, capsys):
+    directory = tmp_path / "evaluation/documents"
+    directory.mkdir(parents=True)
+    with (directory / "document_registry.csv").open("w") as file:
+        file.write("id,local_file,sha256\nS01,first,unknown\nS01,second,unknown\n")
+    monkeypatch.setattr(validator, "ROOT", tmp_path)
+    assert validator.main(["--all-documents"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["error_type"] == "duplicate_registry_id"
+    assert result["registry_rows"] == 2

@@ -10,6 +10,7 @@ class DateCandidatePolicy(str, Enum):
 
     STRICT = "STRICT"
     REVIEW_FIRST = "REVIEW_FIRST"
+    MODEL_ONLY = "MODEL_ONLY"
 
 
 class MergeDecisionCode(str, Enum):

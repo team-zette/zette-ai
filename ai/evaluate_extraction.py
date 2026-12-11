@@ -615,7 +615,53 @@ def _run_replay_cli(arguments):
     return 0
 
 
+def _run_metrics_cli(arguments):
+    """확정 평가 계약의 입력 묶음을 집계하며 실제 상세 출력은 비공개에 저장한다."""
+    from evaluation.extraction_metrics import EvaluationInputError, evaluate_extractions
+
+    parser = argparse.ArgumentParser(prog="python -m ai.evaluate_extraction metrics")
+    parser.add_argument("input", type=Path)
+    parser.add_argument("--output", type=Path)
+    options = parser.parse_args(arguments)
+    try:
+        bundle = load_json(options.input)
+        origin = bundle["evaluation_origin"]
+        if origin == "actual":
+            private_root = ROOT / "evaluation" / "validation_reports"
+            output = options.output
+            if output is None or output.suffix != ".json":
+                raise EvaluationInputError("실제 평가 상세 결과에는 비공개 JSON 출력 경로가 필요합니다.")
+            # 링크를 통해 공개 경로로 저장되지 않도록 실제 경로와 모든 부모를 검사한다.
+            absolute_output = output.absolute()
+            if not absolute_output.is_relative_to(private_root) or any(
+                path.is_symlink() for path in (absolute_output, *absolute_output.parents)
+            ):
+                raise EvaluationInputError("실제 상세 출력은 evaluation/validation_reports 내부여야 합니다.")
+            if not absolute_output.resolve().is_relative_to(private_root.resolve()):
+                raise EvaluationInputError("실제 상세 출력 경로가 비공개 경계를 벗어납니다.")
+        result = evaluate_extractions(
+            cases=bundle["cases"], outcomes=bundle["outcomes"], evaluation_origin=origin,
+            supported_fields=bundle.get("supported_fields", FIELD_NAMES),
+        )
+        serialized = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+        if options.output is not None:
+            options.output.parent.mkdir(parents=True, exist_ok=True)
+            # 기존 결과를 묵시적으로 덮어쓰지 않는다.
+            with options.output.open("x", encoding="utf-8") as file:
+                file.write(serialized)
+            print("PASS: 평가 집계 결과 저장")
+        else:
+            print(serialized, end="")
+    except (EvaluationInputError, OSError, ValueError, KeyError, TypeError):
+        # 입력 파일·JSON 오류가 비공개 원문값을 출력하지 않도록 상세 예외를 숨긴다.
+        print("ERROR: 평가 입력·출력 경로 또는 계약을 확인하세요.", file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "metrics":
+        raise SystemExit(_run_metrics_cli(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "replay":
         raise SystemExit(_run_replay_cli(sys.argv[2:]))
 
