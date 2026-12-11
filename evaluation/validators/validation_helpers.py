@@ -30,6 +30,17 @@ YEAR_PATTERN = re.compile(r"^[0-9]{4}$")
 MONTH_PATTERN = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 
 
+class LintIssue(str):
+    """Keep the existing diagnostic text interface with machine-readable context."""
+
+    def __new__(cls, message, rule_id, field=None, item_index=None):
+        issue = super().__new__(cls, message)
+        issue.rule_id = rule_id
+        issue.field = field
+        issue.item_index = item_index
+        return issue
+
+
 def lint_answer(
     data: dict,
     *,
@@ -41,7 +52,7 @@ def lint_answer(
     현재 운영 결과만 1.1.0의 not_found·unverified 의미 규칙을 강제한다.
     """
     errors: list[str] = []
-    ids: list[str] = []
+    seen_ids: set[str] = set()
     fields = data["fields"]
 
     for field_name, expected_prefix in FIELD_PREFIXES.items():
@@ -50,52 +61,61 @@ def lint_answer(
             item for item in items if item["item_status"] == "not_applicable"
         ]
         if not_applicable_items and len(items) != 1:
-            errors.append(
-                f"{field_name}: not_applicable은 배열의 유일한 항목이어야 함"
-            )
+            errors.append(LintIssue(
+                f"{field_name}: not_applicable은 배열의 유일한 항목이어야 함",
+                "NOT_APPLICABLE_NOT_EXCLUSIVE", field_name,
+            ))
         if len(items) > 1:
-            for item in items:
+            for index, item in enumerate(items):
                 if item["item_status"] != "not_found":
                     continue
                 location_note = item["source_location"].get("location_note")
                 if not isinstance(location_note, str) or not location_note.strip():
-                    errors.append(
+                    errors.append(LintIssue(
                         f"{field_name}: 다른 항목과 공존하는 not_found에는 "
-                        "누락 범위 location_note가 필요함"
-                    )
+                        "누락 범위 location_note가 필요함",
+                        "MISSING_ABSENCE_SCOPE", field_name, index,
+                    ))
 
-        for item in items:
+        for index, item in enumerate(items):
             item_id = item["item_id"]
-            ids.append(item_id)
+            if item_id in seen_ids:
+                errors.append(LintIssue("문서 안에 중복 item_id가 있음", "DUPLICATE_ITEM_ID", field_name, index))
+            seen_ids.add(item_id)
             if not item_id.startswith(expected_prefix):
-                errors.append(f"{field_name}: {item_id}는 {expected_prefix} 접두어가 아님")
+                errors.append(LintIssue(f"{field_name}: {item_id}는 {expected_prefix} 접두어가 아님",
+                                        "INVALID_ITEM_PREFIX", field_name, index))
             if enforce_current_contract and item["item_status"] == "not_found":
                 if item.get("review_required") is not False:
-                    errors.append(f"{item_id}: not_found는 review_required=false여야 함")
+                    errors.append(LintIssue(f"{item_id}: not_found는 review_required=false여야 함",
+                                            "ABSENCE_REVIEW_FLAG", field_name, index))
                 if item.get("review_reasons"):
-                    errors.append(f"{item_id}: not_found에는 검토 사유가 있으면 안 됨")
+                    errors.append(LintIssue(f"{item_id}: not_found에는 검토 사유가 있으면 안 됨",
+                                            "ABSENCE_REVIEW_REASONS", field_name, index))
                 if item.get("review_note") is not None:
-                    errors.append(f"{item_id}: not_found의 review_note는 null이어야 함")
+                    errors.append(LintIssue(f"{item_id}: not_found의 review_note는 null이어야 함",
+                                            "ABSENCE_REVIEW_NOTE", field_name, index))
             if enforce_current_contract and item["item_status"] == "unverified":
                 if item.get("source_value") is not None or item.get("evidence_quote") is not None:
-                    errors.append(f"{item_id}: unverified는 값과 인용을 보존하면 안 됨")
+                    errors.append(LintIssue(f"{item_id}: unverified는 값과 인용을 보존하면 안 됨",
+                                            "UNVERIFIED_HAS_SOURCE", field_name, index))
                 if item.get("normalized_value") is not None:
-                    errors.append(f"{item_id}: unverified의 normalized_value는 null이어야 함")
+                    errors.append(LintIssue(f"{item_id}: unverified의 normalized_value는 null이어야 함",
+                                            "UNVERIFIED_HAS_VALUE", field_name, index))
                 if item.get("review_required") is not True:
-                    errors.append(f"{item_id}: unverified는 검토가 필수임")
+                    errors.append(LintIssue(f"{item_id}: unverified는 검토가 필수임",
+                                            "UNVERIFIED_REVIEW_FLAG", field_name, index))
                 if "incomplete_coverage" not in item.get("review_reasons", []):
-                    errors.append(f"{item_id}: unverified에는 incomplete_coverage가 필요함")
-    if len(ids) != len(set(ids)):
-        errors.append("문서 안에 중복 item_id가 있음")
-
-    id_set = set(ids)
-    for item in fields["required_actions"]:
+                    errors.append(LintIssue(f"{item_id}: unverified에는 incomplete_coverage가 필요함",
+                                            "UNVERIFIED_REVIEW_REASON", field_name, index))
+    for index, item in enumerate(fields["required_actions"]):
         normalized = item.get("normalized_value")
         if not normalized:
             continue
         for dependency in normalized["dependency_item_ids"]:
-            if dependency not in id_set:
-                errors.append(f"{item['item_id']}: 존재하지 않는 dependency {dependency}")
+            if dependency not in seen_ids:
+                errors.append(LintIssue(f"{item['item_id']}: 존재하지 않는 dependency {dependency}",
+                                        "UNKNOWN_DEPENDENCY", "required_actions", index))
 
     grouped: dict[str, list[dict]] = {}
     for item in fields["required_documents"]:
@@ -108,49 +128,53 @@ def lint_answer(
     for group_id, items in grouped.items():
         set_operators = {x["alternative_set_operator"] for x in items}
         if len(set_operators) != 1:
-            errors.append(f"{group_id}: 대안 세트 연산자가 일치하지 않음")
+            errors.append(LintIssue(f"{group_id}: 대안 세트 연산자가 일치하지 않음",
+                                    "ALTERNATIVE_SET_OPERATOR_MISMATCH", "required_documents"))
         if set_operators == {"any_of"}:
             for item in items:
                 if item["requiredness"] == "required":
-                    errors.append(
-                        f"{group_id}: any_of 대안의 개별 서류가 required로 표시됨"
-                    )
+                    errors.append(LintIssue(f"{group_id}: any_of 대안의 개별 서류가 required로 표시됨",
+                                            "ALTERNATIVE_ITEM_REQUIRED", "required_documents"))
 
         bundles: dict[str, list[dict]] = {}
         for item in items:
             bundles.setdefault(item["alternative_bundle_id"], []).append(item)
         for bundle_id, bundle_items in bundles.items():
             if len({x["bundle_operator"] for x in bundle_items}) != 1:
-                errors.append(f"{group_id}/{bundle_id}: 번들 연산자가 일치하지 않음")
+                errors.append(LintIssue(f"{group_id}/{bundle_id}: 번들 연산자가 일치하지 않음",
+                                        "ALTERNATIVE_BUNDLE_OPERATOR_MISMATCH", "required_documents"))
             clauses: dict[str, list[dict]] = {}
             for item in bundle_items:
                 clauses.setdefault(item["alternative_clause_id"], []).append(item)
             for clause_id, clause_items in clauses.items():
                 if len({x["clause_operator"] for x in clause_items}) != 1:
-                    errors.append(
+                    errors.append(LintIssue(
                         f"{group_id}/{bundle_id}/{clause_id}: "
-                        "절 연산자가 일치하지 않음"
-                    )
+                        "절 연산자가 일치하지 않음",
+                        "ALTERNATIVE_CLAUSE_OPERATOR_MISMATCH", "required_documents",
+                    ))
 
     for field_name in ("periods", "final_deadlines"):
-        for item in fields[field_name]:
+        for index, item in enumerate(fields[field_name]):
             value = item.get("normalized_value")
             if not value:
                 continue
             errors.extend(
-                lint_date_value(
+                LintIssue(issue, issue.rule_id, field_name, index)
+                for issue in lint_date_value(
                     item["item_id"],
                     value,
                     item["review_reasons"],
                 )
             )
 
-    for item in fields["required_actions"]:
+    for index, item in enumerate(fields["required_actions"]):
         normalized = item.get("normalized_value")
         if not normalized or normalized.get("due_date") is None:
             continue
         errors.extend(
-            lint_date_value(
+            LintIssue(issue, issue.rule_id, "required_actions", index)
+            for issue in lint_date_value(
                 item["item_id"],
                 normalized["due_date"],
                 item["review_reasons"],
@@ -158,15 +182,16 @@ def lint_answer(
         )
 
     for field_name, items in fields.items():
-        for item in items:
+        for index, item in enumerate(items):
             if (
                 item["item_status"] == "insufficient_evidence"
                 and "evidence_insufficient" not in item["review_reasons"]
             ):
-                errors.append(
+                errors.append(LintIssue(
                     f"{item['item_id']}: insufficient_evidence에는 "
-                    "evidence_insufficient 검토 사유가 필요함"
-                )
+                    "evidence_insufficient 검토 사유가 필요함",
+                    "MISSING_EVIDENCE_REVIEW_REASON", field_name, index,
+                ))
     return errors
 
 
@@ -181,18 +206,16 @@ def lint_date_value(
     required_reasons = REQUIRED_REVIEW_REASONS.get(date_type)
     if required_reasons and not required_reasons.intersection(review_reasons):
         expected = " 또는 ".join(sorted(required_reasons))
-        errors.append(
-            f"{item_id}: {date_type}에는 {expected} 검토 사유가 필요함"
-        )
+        errors.append(LintIssue(f"{item_id}: {date_type}에는 {expected} 검토 사유가 필요함",
+                                "MISSING_DATE_REVIEW_REASON"))
 
     start, end = value.get("start_iso"), value.get("end_iso")
     precision = value.get("precision")
     if date_type == "open_ended":
         boundary_value = start if start is not None else end
         if not is_valid_partial_or_iso_date(boundary_value, precision):
-            errors.append(
-                f"{item_id}: open_ended 경계값 형식이 precision과 일치하지 않음"
-            )
+            errors.append(LintIssue(f"{item_id}: open_ended 경계값 형식이 precision과 일치하지 않음",
+                                    "DATE_PRECISION_MISMATCH"))
     elif date_type == "date_range":
         parsed_boundaries = [
             parse_date_range_boundary(boundary)
@@ -202,16 +225,15 @@ def lint_date_value(
         if len(parsed_boundaries) != sum(
             boundary is not None for boundary in (start, end)
         ):
-            errors.append(f"{item_id}: 기간 경계가 올바른 ISO 날짜·시각이 아님")
+            errors.append(LintIssue(f"{item_id}: 기간 경계가 올바른 ISO 날짜·시각이 아님", "INVALID_DATE_BOUNDARY"))
         elif parsed_boundaries:
             has_datetime = any(
                 isinstance(boundary, datetime) for boundary in parsed_boundaries
             )
             expected_precision = "minute" if has_datetime else "date"
             if precision != expected_precision:
-                errors.append(
-                    f"{item_id}: date_range 형식이 precision과 일치하지 않음"
-                )
+                errors.append(LintIssue(f"{item_id}: date_range 형식이 precision과 일치하지 않음",
+                                        "DATE_PRECISION_MISMATCH"))
     else:
         for boundary_name, boundary_value in (
             ("start_iso", start),
@@ -221,9 +243,8 @@ def lint_date_value(
                 boundary_value,
                 precision,
             ):
-                errors.append(
-                    f"{item_id}: {boundary_name} 형식이 precision과 일치하지 않음"
-                )
+                errors.append(LintIssue(f"{item_id}: {boundary_name} 형식이 precision과 일치하지 않음",
+                                        "DATE_PRECISION_MISMATCH"))
 
     if start is None or end is None:
         return errors
@@ -250,7 +271,7 @@ def lint_date_value(
                 comparable_start = parsed_start
                 comparable_end = parsed_end
             if comparable_start > comparable_end:
-                errors.append(f"{item_id}: 시작이 종료보다 늦음")
+                errors.append(LintIssue(f"{item_id}: 시작이 종료보다 늦음", "REVERSED_DATE_RANGE"))
     elif is_valid_partial_or_iso_date(
         start,
         precision,
@@ -258,9 +279,9 @@ def lint_date_value(
         parsed_start = parse_temporal_value(start, precision)
         parsed_end = parse_temporal_value(end, precision)
         if parsed_start > parsed_end:
-            errors.append(f"{item_id}: 시작이 종료보다 늦음")
+            errors.append(LintIssue(f"{item_id}: 시작이 종료보다 늦음", "REVERSED_DATE_RANGE"))
     if date_type in SINGLE_POINT_DATE_TYPES and start != end:
-        errors.append(f"{item_id}: 단일 시점의 시작·종료가 다름")
+        errors.append(LintIssue(f"{item_id}: 단일 시점의 시작·종료가 다름", "POINT_DATE_BOUNDARIES_DIFFER"))
     return errors
 
 

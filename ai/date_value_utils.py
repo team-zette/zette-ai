@@ -28,3 +28,18 @@ def iso_equal(left: object, right: object) -> bool:
     if isinstance(left, str) and isinstance(right, str):
         return canonical_iso(left) == canonical_iso(right)
     return left == right
+
+
+def range_end_value(candidate: dict) -> dict:
+    """이미 검증된 범위의 종료점을 마감 후보와 비교할 단일 값으로 만든다."""
+    end = candidate.get("end_iso")
+    if candidate.get("date_type") != "date_range" or not isinstance(end, str):
+        return candidate
+    has_time = "T" in end
+    return {
+        **candidate,
+        "date_type": "exact_datetime" if has_time else "exact_date",
+        "start_iso": end,
+        "precision": "minute" if has_time else "date",
+        "timezone": candidate.get("timezone") if has_time else None,
+    }

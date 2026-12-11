@@ -420,17 +420,15 @@
         {
           "source_text": "2026. 5. 1. ~ 5. 31.",
           "normalized_value": {
-            "date_type": "ambiguous",
-            "start_iso": null,
-            "end_iso": null,
+            "date_type": "date_range",
+            "start_iso": "2026-05-01",
+            "end_iso": "2026-05-31",
             "timezone": null,
-            "precision": "unknown",
+            "precision": "date",
             "conflict_values": [],
             "notes": null
           },
-          "review_reasons": [
-            "date_incomplete"
-          ]
+          "review_reasons": []
         }
       ]
     },
