@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 import struct
@@ -7,6 +8,141 @@ import olefile
 
 from parser.errors import ParserError
 
+PARA_HEADER, PARA_TEXT, CTRL_HEADER, LIST_HEADER, TABLE = 66, 67, 71, 72, 77
+TABLE_CONTROL = b" lbt"
+MAX_TRACKED_CELLS = 512
+
+
+def _section_records(data):
+    offset = 0
+    while offset + 4 <= len(data):
+        header = struct.unpack_from("<I", data, offset)[0]
+        offset += 4
+        size = header >> 20
+        if size == 0xFFF:
+            if offset + 4 > len(data):
+                raise ParserError("손상된 HWP 레코드입니다.", reason="CORRUPTED_FILE")
+            size = struct.unpack_from("<I", data, offset)[0]
+            offset += 4
+        if offset + size > len(data):
+            raise ParserError("손상된 HWP 레코드입니다.", reason="CORRUPTED_FILE")
+        yield header & 0x3FF, (header >> 10) & 0x3FF, data[offset:offset + size]
+        offset += size
+
+
+@dataclass
+class _Table:
+    index: int
+    level: int
+    rows: int = 0
+    columns: int = 0
+    cells: list = field(default_factory=list)
+    captions: list = field(default_factory=list)
+    current: list | None = None
+    remaining: int = 0
+    paragraph_open: bool = False
+    valid: bool = True
+
+    def read(self, tag, level, payload):
+        if not self.valid:
+            return
+        if tag == CTRL_HEADER and payload[:4] == TABLE_CONTROL:
+            # Nested controls need separate ownership and reading order.
+            self.valid = False
+        elif level == self.level + 1:
+            self.paragraph_open = False
+            if tag == TABLE:
+                if self.rows or len(payload) < 20 or self.remaining:
+                    self.valid = False
+                    return
+                self.rows, self.columns = struct.unpack_from("<HH", payload, 4)
+                self.valid = bool(self.rows and self.columns and len(payload) >= 20 + 2 * self.rows)
+                self.current = None
+            elif tag == LIST_HEADER:
+                self._start_list(payload)
+            elif tag == PARA_HEADER:
+                if self.current is None or self.remaining == 0:
+                    self.valid = False
+                else:
+                    self.remaining -= 1
+                    self.paragraph_open = True
+
+    def _start_list(self, payload):
+        if self.remaining:
+            self.valid = False
+            return
+        if not self.rows and len(payload) == 22:
+            self.current = self.captions
+        elif self.rows and len(payload) in {38, 47} and len(self.cells) < MAX_TRACKED_CELLS:
+            # Common HWP 5 list-header layout: 8-byte prefix, then cell
+            # column, row and spans. Unknown variants keep flat text.
+            column, row, column_span, row_span = struct.unpack_from("<4H", payload, 8)
+            if not (column_span and row_span and column + column_span <= self.columns
+                    and row + row_span <= self.rows):
+                self.valid = False
+                return
+            self.current = []
+            self.cells.append((row, column, row_span, column_span, self.current))
+        else:
+            self.valid = False
+            return
+        self.remaining = struct.unpack_from("<H", payload)[0]
+
+    def finish(self, section):
+        if not self.valid or self.remaining or not self.cells:
+            return None
+        if sum(rs * cs for _, _, rs, cs, _ in self.cells) != self.rows * self.columns:
+            return None
+        rectangles = []
+        for row, col, rs, cs, _ in self.cells:
+            if any(row < r1 and r0 < row + rs and col < c1 and c0 < col + cs
+                   for r0, c0, r1, c1 in rectangles):
+                return None
+            rectangles.append((row, col, row + rs, col + cs))
+        cells = []
+        for row, col, rs, cs, blocks in self.cells:
+            grid = {"row": row, "column": col, "row_span": rs, "column_span": cs}
+            for block in blocks:
+                block.update(table_index=self.index, grid=grid)
+            cells.append({**grid, "paragraphs": [block["location"] for block in blocks]})
+        for block in self.captions:
+            block["table_index"] = self.index
+        return {"table_index": self.index, "section": section, "rows": self.rows, "columns": self.columns,
+                "cells": cells, "captions": [block["location"] for block in self.captions]}
+
+
+def _extract_section(data, section, blocks, tables, table_index):
+    paragraph_index = 0
+    table = None
+    for tag, level, payload in _section_records(data):
+        if table and level <= table.level:
+            confirmed = table.finish(section)
+            if confirmed:
+                tables.append(confirmed)
+            table = None
+        if table:
+            table.read(tag, level, payload)
+        elif tag == CTRL_HEADER and payload[:4] == TABLE_CONTROL:
+            table = _Table(table_index, level)
+            table_index += 1
+        if tag != PARA_TEXT:
+            continue
+        paragraph_index += 1
+        if len(payload) % 2:
+            raise ParserError("손상된 HWP 문단 데이터입니다.", reason="CORRUPTED_FILE")
+        text = decode_hwp_paragraph(payload)
+        block = {"text": text, "location": f"{section}/paragraph_{paragraph_index}"}
+        if text:
+            blocks.append(block)
+        if table and table.valid and level == table.level + 2 and table.paragraph_open:
+            table.paragraph_open = False
+            if text:
+                table.current.append(block)
+    if table:
+        confirmed = table.finish(section)
+        if confirmed:
+            tables.append(confirmed)
+    return table_index
 
 def decode_hwp_paragraph(payload: bytes) -> str:
     """HWP 제어 코드를 건너뛰고 UTF-16 텍스트를 추출한다."""
@@ -93,6 +229,8 @@ def extract_hwp_text(file_path: str) -> dict:
         )
 
     blocks = []
+    tables = []
+    table_index = 0
 
     try:
         with olefile.OleFileIO(str(path)) as hwp:
@@ -139,66 +277,14 @@ def extract_hwp_text(file_path: str) -> dict:
                 if is_compressed:
                     data = zlib.decompress(data, -15)
 
-                offset = 0
-                paragraph_index = 0
-
-                while offset + 4 <= len(data):
-                    record_header = struct.unpack_from(
-                        "<I", data, offset
-                    )[0]
-                    offset += 4
-
-                    tag_id = record_header & 0x3FF
-                    size = (record_header >> 20) & 0xFFF
-
-                    if size == 0xFFF:
-                        if offset + 4 > len(data):
-                            raise ParserError(
-                                "손상된 HWP 레코드입니다.",
-                                reason="CORRUPTED_FILE",
-                            )
-
-                        size = struct.unpack_from(
-                            "<I", data, offset
-                        )[0]
-                        offset += 4
-
-                    if offset + size > len(data):
-                        raise ParserError(
-                            "손상된 HWP 레코드입니다.",
-                            reason="CORRUPTED_FILE",
-                        )
-
-                    payload = data[offset:offset + size]
-                    offset += size
-
-                    # HWPTAG_PARA_TEXT = 67
-                    if tag_id != 67:
-                        continue
-
-                    paragraph_index += 1
-
-                    if len(payload) % 2:
-                        raise ParserError(
-                            "손상된 HWP 문단 데이터입니다.",
-                            reason="CORRUPTED_FILE",
-                        )
-
-                    text = decode_hwp_paragraph(payload)
-
-                    if text:
-                        blocks.append({
-                            "text": text,
-                            "location": (
-                                f"{section_name}/paragraph_{paragraph_index}"
-                            ),
-                        })
+                table_index = _extract_section(data, section_name, blocks, tables, table_index)
 
         return {
             "text": "\n".join(
                 block["text"] for block in blocks
             ),
             "blocks": blocks,
+            "tables": tables,
         }
 
     except (OSError, zlib.error, struct.error, KeyError) as exc:

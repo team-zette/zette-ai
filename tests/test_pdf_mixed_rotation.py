@@ -117,4 +117,6 @@ def test_mixed_rotated_pdf_repeated_extraction_is_stable(
     pdf_path = mixed_pdf_factory(angle)
     first = pdf_parser.extract_pdf_text(str(pdf_path))
     second = pdf_parser.extract_pdf_text(str(pdf_path))
+    # Compare the document data independently of wall-clock timing.
+    assert all(page.pop("ocr_duration_ms") > 0 for page in first + second)
     assert first == second

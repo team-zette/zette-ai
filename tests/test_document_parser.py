@@ -4,12 +4,78 @@
 """
 from pathlib import Path
 
+from PIL import Image
 import pytest
 
 from parser import document_parser
 from parser.errors import OCRError
 from parser import image_ocr
-from parser.ocr_layout import Line, image_lines, reading_order
+from parser.ocr_layout import Line, image_lines, join_wrapped_lines, reading_order, reconcile_lines
+from parser.ocr_regions import Region, choose_region_line, read_region
+
+
+def test_ocr_table_preserves_row_pairs_with_a_missing_cell():
+    def cell(text, x, y):
+        return Line(text, (x, y, x + 140, y + 20), 90., (1, 1))
+
+    rows = [cell("신청 자격", 20, 10), cell("매우 긴 오른쪽 조건", 280, 10),
+            cell("최종 마감", 20, 37), cell("2027.3.1.", 280, 37),
+            cell("오른쪽 셀의 추가 안내 문장", 280, 64)]
+    assert reading_order(rows, [220, 220], 500) == rows
+    assert join_wrapped_lines(rows) == rows
+
+
+def test_ocr_wrap_keeps_continuation_but_not_standalone_date():
+    lines = [
+        Line("서류 제출 안내와 계속 이어지는 긴 원문", (20, 10, 270, 30), 90., (1, 1)),
+        Line("계속 이어지는 내용", (20, 33, 180, 53), 90., (1, 1)),
+        Line("2027.3.1. 마감", (20, 56, 160, 76), 90., (1, 1)),
+    ]
+    assert [line.text for line in join_wrapped_lines(lines)] == [
+        lines[0].text + "\n" + lines[1].text, lines[2].text,
+    ]
+
+
+@pytest.mark.parametrize("kind,before,after", [
+    ("date", "2026.10.1.", "2026.10.7."),
+    ("condition", "평점 3.5 이상", "평점 3.9 이상"),
+    ("condition", "평점 3.5 이상", "평점 3.5 이하"),
+])
+def test_region_conflicting_number_or_operator_is_not_chosen(kind, before, after):
+    original = Line(before, (10, 10, 150, 35), 62., (1, 1))
+    alternate = Line(after, original.bbox, 96., (1, 1))
+    assert choose_region_line(original, [alternate], kind) == (original, alternate)
+    if before != "평점 3.5 이상" or after != "평점 3.5 이하":
+        conflicts = []
+        assert reconcile_lines([original], [alternate], conflicts=conflicts) == [original]
+        assert conflicts == [(original, alternate)]
+
+
+def test_region_resize_restores_original_coordinates_and_timeout():
+    def ocr(raster, *, psm, timeout_sec):
+        assert raster.size == (160, 80)
+        assert psm == 11
+        assert 0 < timeout_sec <= 1.5
+        return {"text": ["조건"], "left": [10], "top": [12], "width": [21],
+                "height": [19], "conf": [94]}
+
+    with Image.new("RGB", (400, 200), "white") as image:
+        [line] = read_region(image, Region(0, "condition", (40, 25, 120, 65)), ocr, 1.5)
+    assert line.bbox == (45, 31, 56, 41)
+
+
+def test_ocr_does_not_join_two_complete_numeric_conditions_without_a_list_marker():
+    lines = [
+        Line("한국장학재단 소득분위 6분위 이내 승인자", (20, 10, 270, 30), 90., (1, 1)),
+        Line("전체 평균평점 3.8 이상인 자", (20, 33, 180, 53), 90., (1, 1)),
+    ]
+    assert join_wrapped_lines(lines) == lines
+
+
+def test_low_confidence_regional_reading_leaves_primary_intact():
+    original = Line("평점 3.5 Olat", (20, 10, 140, 35), 60., (1, 1))
+    poor = Line("평점 3.5 이상", original.bbox, 45., (1, 1))
+    assert choose_region_line(original, [poor], "condition") == (original, None)
 
 
 def test_ocr_layout_separates_columns_without_reordering_aligned_rows():

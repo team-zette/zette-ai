@@ -124,6 +124,8 @@ def build_common_document(parsed: dict) -> dict:
 
     if file_type in {"pdf", "image"}:
         parts = parsed["pages"] if file_type == "pdf" else [parsed["result"]]
+        if file_type == "image" and parts[0].get("ocr_warnings"):
+            output["ocr_warnings"] = _common_ocr_warnings(parts)
         for index, part in enumerate(parts):
             page = part.get("page") if file_type == "pdf" else None
             if type(page) is not int or page < 1:
@@ -160,6 +162,7 @@ def build_common_document(parsed: dict) -> dict:
     elif file_type == "docx" and "structure_nodes" in parsed["result"]:
         output["order_status"] = "reported"
         ids = {}
+        cell_addresses = {}
         for node in parsed["result"]["structure_nodes"]:
             parent = node["parent_ref"]
             if parent is not None and parent not in ids:
@@ -168,11 +171,17 @@ def build_common_document(parsed: dict) -> dict:
             note = "페이지 미확보. 문단·표 번호는 문서 안 XML 순회 기준 0 기반이다."
             if node["kind"] == "cell" and grid is None:
                 note += " 표 격자·병합을 확인할 수 없다."
+            cell_address = _address(grid) if grid else None
+            if node["kind"] in {"paragraph", "heading"}:
+                cell_address = cell_addresses.get(parent)
+            elif node["kind"] == "cell":
+                cell_addresses[node["ref"]] = cell_address
             ids[node["ref"]] = add(
                 f"result.structure_nodes/{node['ref']}", node["text"],
-                _position(paragraph_index=node.get("paragraph_index"),
+                _position(section=node.get("section"),
+                          paragraph_index=node.get("paragraph_index"),
                           table_index=node.get("table_index"),
-                          cell=_address(grid) if grid else None, note=note),
+                          cell=cell_address, note=note),
                 kind=node["kind"], parent=ids.get(parent),
                 heading=node.get("heading_level"), grid=grid)
     else:
@@ -188,6 +197,10 @@ def build_common_document(parsed: dict) -> dict:
                 if match:
                     position.update(section=match[1], paragraph_index=int(match[2]) - 1)
                     position["note"] += " 문단 번호는 절 안 텍스트 레코드 기준 0 기반이다."
+                if "table_index" in block:
+                    grid = block.get("grid")
+                    position.update(table_index=block["table_index"], cell=_address(grid) if grid else None)
+                    position["note"] = "페이지 미확보. 표·셀 위치 및 절 안 문단 번호를 본문 레코드에서 확인했다."
             else:
                 match = re.fullmatch(r"paragraph_([1-9]\d*)", location)
                 if match:

@@ -25,6 +25,7 @@ from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_errors import OutputValidationError
 from ai.gemini_extractor import _process_response
 from ai.extraction_errors import ExtractionInputError
+from ai.gemini_input import serialize_gemini_input
 from ai.extraction_validator import validate_date_candidates, validate_grounding
 from ai.result_contract import build_review_evidence, validate_analysis_result_semantics
 from ai.schedule_context import grounded_date_sources
@@ -596,6 +597,33 @@ def test_partial_ocr_is_fail_closed_until_coverage_contract_is_enabled():
     assert item["evidence_quote"] is None
 
 
+def test_alternate_image_ocr_cannot_override_primary_numeric_evidence():
+    text = "평점 3.5 이상"
+    parsed = {"status": "success", "file_type": "image", "result": {
+        "coordinate_system": {"width": 500, "height": 300, "unit": "pixel", "space": "original_image"},
+        "blocks": [{"text": text, "bbox": [10, 10, 150, 35]}],
+        "ocr_warnings": [{"type": "NUMERIC_CONFLICT", "source_refs": ["result.blocks[0]"],
+                          "native_text": text, "ocr_text": "평점 3.9 이상"}],
+    }}
+    adapted = adapt_extraction_input(
+        build_common_document(parsed), document_id="image-conflict", config=on_config(),
+    )
+    assert adapted.trace["ocr_warnings"][0]["verified_source_count"] == 1
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["eligibility_conditions"] = [{
+        "item_status": "present", "paragraph_index": 0, "source_value": text, "evidence_quote": text,
+        "normalized_value": {"subject": "신청자", "attribute": "평점", "comparator": "at_least", "value": "3.5"},
+        "review_reasons": [], "review_note": None,
+    }]
+    [item] = restore_extraction_sources(
+        normalize_extraction(intermediate, adapted.document_input), adapted,
+    )["fields"]["eligibility_conditions"]
+    assert item["evidence_quote"] == text
+    assert item["normalized_value"] is None
+    assert item["review_required"]
+    assert "evidence_insufficient" in item["review_reasons"]
+
+
 def test_numeric_conflict_preserves_two_restorable_sources_without_preference():
     parsed = {
         "status": "success",
@@ -895,6 +923,97 @@ def test_normalizer_input_index_and_original_quote_restoration_roundtrip():
             "합성 시스템 지침",
         )
     assert detached_input.value.reason == "SOURCE_RESTORATION_REQUIRED"
+
+
+def test_compact_gemini_input_preserves_text_candidates_and_coverage():
+    adapted = adapt_extraction_input(
+        hwp_document("첫 번째 문단", "접수 마감 2027년 3월 1일"),
+        document_id="compact", config=on_config(),
+    )
+    original = deepcopy(adapted.document_input)
+    compact = json.loads(serialize_gemini_input(adapted.document_input, adapted=True, mode="compact"))
+    full = json.loads(serialize_gemini_input(adapted.document_input, adapted=True, mode="full"))
+    assert full == original == adapted.document_input
+    assert compact["coverage"] == full["coverage"]
+    assert compact["document_complete"] is full["document_complete"]
+    assert [p["text"] for p in compact["paragraphs"]] == [p["text"] for p in full["paragraphs"]]
+    assert [p["input_index"] for p in compact["paragraphs"]] == [0, 1]
+    assert compact["paragraphs"][0]["source_location"] == {"section": "Section0"}
+    assert compact["date_candidates"]
+    assert compact["date_candidates"] == [
+        {k: v for k, v in c.items() if k != "source_location"} for c in full["date_candidates"]
+    ]
+
+
+@pytest.mark.parametrize("corruption", [
+    "duplicate_paragraph", "missing_paragraph", "duplicate_candidate",
+    "wrong_candidate_index", "missing_alias", "duplicate_alias",
+])
+def test_gemini_input_rejects_invalid_references(corruption):
+    adapted = adapt_extraction_input(
+        hwp_document("첫 번째 문단", "접수 마감 2027년 3월 1일"),
+        document_id="invalid-reference", config=on_config(),
+    )
+    document = adapted.document_input
+    first, second = document["paragraphs"]
+    candidate = document["date_candidates"][0]
+    if corruption == "duplicate_paragraph":
+        second["input_index"] = first["input_index"]
+    elif corruption == "missing_paragraph":
+        del second["input_index"]
+    elif corruption == "duplicate_candidate":
+        document["date_candidates"].append(deepcopy(candidate))
+    elif corruption == "wrong_candidate_index":
+        candidate["input_index"] = 8
+    elif corruption == "missing_alias":
+        candidate["input_indices"] = [0]
+    else:
+        candidate["input_indices"] *= 2
+    with pytest.raises(ExtractionInputError, match="참조"):
+        serialize_gemini_input(document, adapted=True, mode="compact")
+
+
+@pytest.mark.parametrize("mode,reference,duplicate,reason", [
+    ("full", 1, False, None),
+    ("compact", 1, False, None),
+    ("compact", 99, False, "INVALID_PARAGRAPH_INDEX"),
+    ("compact", 0, True, "QUOTE_NOT_IN_SOURCE"),
+])
+def test_gemini_input_fixed_response_restores_or_rejects(monkeypatch, mode, reference, duplicate, reason):
+    text = "가 안내"
+    adapted = adapt_extraction_input(
+        hwp_document("근거 없음", text, text if duplicate else "다른 문단"),
+        document_id="compact-fixed-response", config=on_config(),
+    )
+    intermediate = {"fields": {field: [] for field in FIELDS}}
+    intermediate["fields"]["eligibility_conditions"] = [{
+        "item_status": "present", "paragraph_index": reference, "evidence_quote": "가 안내",
+        "source_value": "가 안내",
+        "normalized_value": {"subject": "신청자", "attribute": "안내", "comparator": "other", "value": "가 안내"},
+        "review_reasons": [], "review_note": None,
+    }]
+    calls = []
+
+    def generate_content(**kwargs):
+        calls.append(json.loads(kwargs["contents"]))
+        return SimpleNamespace(text=json.dumps(intermediate), usage_metadata=None)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-local-key")
+    monkeypatch.setenv("ZETTE_GEMINI_INPUT_MODE", mode)
+    monkeypatch.setattr(gemini_extractor, "_make_client",
+                        lambda *_: SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
+    if reason:
+        with pytest.raises(OutputValidationError) as exc:
+            gemini_extractor.extract_information_with_metadata(adapted, "합성 시스템 지침", hybrid=True)
+        assert exc.value.reason == reason
+    else:
+        merged, _ = gemini_extractor.extract_information_with_metadata(adapted, "합성 시스템 지침", hybrid=True)
+        item = merged.result["fields"]["eligibility_conditions"][0]
+        assert item["evidence_quote"] == text
+        assert item["source_location"]["paragraph_index"] == 1
+        assert item["source_location"]["section"] == "Section0"
+    [sent] = calls
+    assert ("paragraph_index" in sent["paragraphs"][1]["source_location"]) == (mode == "full")
 
 
 def test_document_scope_is_accepted_with_adapter_input_index():

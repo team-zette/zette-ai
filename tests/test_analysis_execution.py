@@ -83,7 +83,7 @@ def test_jpg_step3_has_contextual_eligibility_and_deadline_candidates(monkeypatc
     path = Path(__file__).resolve().parents[1] / "samples" / "test_notice.jpg"
     parsed = parse_document(str(path))
     assert parsed["status"] == "success"
-    assert parsed["result"]["ocr_pass_count"] <= 2
+    assert parsed["result"]["ocr_pass_count"] <= 5
     doc = adapt_extraction_input(build_common_document(parsed), document_id="jpg-step3-offline",
                                  config=ExtractionInputConfig(budget=100_000, measure=len)).document_input
     fields = merge_extraction({"fields": {field: [] for field in FIELDS}}, doc).result["fields"]
@@ -91,6 +91,23 @@ def test_jpg_step3_has_contextual_eligibility_and_deadline_candidates(monkeypatc
     assert signals.keys() == {"eligibility_conditions", "final_deadlines"}
     assert any(c["normalized_value"]["end_iso"] == "2026-11-11" for c in doc["date_candidates"] if c["normalized_value"])
     assert doc["paragraphs"][signals["eligibility_conditions"]]["source_location"]["image_region"]["unit"] == "pixel"
+    assert any("3.5이상" in "".join(p["text"].split()) for p in doc["paragraphs"])
+
+
+def test_png_recovers_income_context_and_preserves_gpa_and_deadline(monkeypatch):
+    monkeypatch.setattr("parser.image_ocr.CONTRAST_PASS_SECONDS", 15.0)
+    path = Path(__file__).resolve().parents[1] / "samples" / "test.png"
+    parsed = parse_document(str(path))
+    assert parsed["status"] == "success"
+    assert parsed["result"]["ocr_pass_count"] <= 5
+    doc = adapt_extraction_input(build_common_document(parsed), document_id="png-step3-offline",
+                                 config=ExtractionInputConfig(budget=100_000, measure=len)).document_input
+    anchor_paragraphs = {"".join(p["text"].split()): p for p in doc["paragraphs"]}
+    income = next(p for text, p in anchor_paragraphs.items() if "소득분위6분위이내" in text)
+    assert income["source_location"]["image_region"]["unit"] == "pixel"
+    assert any("3.8이상" in text for text in anchor_paragraphs)
+    assert any(c["normalized_value"]["end_iso"] == "2026-10-01"
+               for c in doc["date_candidates"] if c["normalized_value"])
 
 
 def test_suspected_omission_logs_without_manufacturing_a_review_item(monkeypatch, caplog):
