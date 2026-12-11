@@ -531,3 +531,21 @@ def run_preprocessing_comparison(
         },
         "runs": runs,
     }
+
+
+def run_evaluation_comparison(**kwargs) -> dict[str, Any]:
+    """실제 평가용 동일 응답 품질 비교. 합성 fixture/운영 provider와 별도 계약이다."""
+    from evaluation.execution import execute_evaluation
+
+    if "phase" in kwargs or "mode" in kwargs:
+        raise ValueError("품질 비교 진입점에서 운영 단일 모드를 지정할 수 없습니다.")
+    return execute_evaluation(phase="quality", **kwargs)
+
+
+def run_evaluation_operation(*, mode: str, **kwargs) -> dict[str, Any]:
+    """지연·호출·비용 관측을 위해 한 모드를 입력부터 새로 실행한다."""
+    from evaluation.execution import execute_evaluation
+
+    if "phase" in kwargs:
+        raise ValueError("운영 실행 종류는 이 진입점에서 고정합니다.")
+    return execute_evaluation(phase="operational", mode=mode, **kwargs)

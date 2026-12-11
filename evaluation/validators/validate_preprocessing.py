@@ -1,4 +1,5 @@
 """실제 등록 문서의 전처리 왕복 검사. 출력은 집계값으로 제한한다."""
+import argparse
 from collections import Counter
 from copy import deepcopy
 import csv
@@ -7,6 +8,7 @@ import json
 import re
 from pathlib import Path
 import sys
+import unicodedata
 from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -239,21 +241,184 @@ def compare_parsed(parsed: dict, document_id: str) -> dict:
     }
 
 
-def main() -> int:
-    """등록 SHA-256을 확인하고 지정된 네 문서를 검사한다. 누락·실패는 비정상 종료."""
+def _comparison_text(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
+def _cell_bounds(address: str) -> tuple[int, int, int, int] | None:
+    parts = address.split(":")
+    if len(parts) not in {1, 2}:
+        return None
+    points = []
+    for part in parts:
+        match = re.fullmatch(r"([A-Z]+)([1-9][0-9]*)", part)
+        if match is None:
+            return None
+        column = 0
+        for letter in match[1]:
+            column = column * 26 + ord(letter) - ord("A") + 1
+        points.append((int(match[2]) - 1, column - 1))
+    start, end = points[0], points[-1]
+    if start[0] > end[0] or start[1] > end[1]:
+        return None
+    return (*start, *end)
+
+
+def audit_label_evidence(parsed: dict, label: dict, *, include_items: bool = False) -> dict:
+    """미확정 라벨의 인용 검색을 보조한다. 의미 정확성·OCR CER 검수가 아니다."""
+    categories = Counter()
+    items = [item for values in label["fields"].values() for item in values]
+    item_results = []
+
+    def record(item, category):
+        categories[category] += 1
+        if include_items:
+            item_results.append({"item_id": item["item_id"], "category": category})
+
+    if parsed.get("status") != "success":
+        result = {"items": len(items), "categories": {"parse_failed": len(items)},
+                  "human_review_status": "unconfirmed", "ocr_cer": None}
+        if include_items:
+            result["item_results"] = [{"item_id": i["item_id"], "category": "parse_failed"} for i in items]
+        return result
+    document = build_common_document(parsed)
+    by_id = {e["element_id"]: e for e in document["elements"]}
+    elements = [e for e in document["elements"] if isinstance(e["text"], str)]
+    full_text = _comparison_text("\n".join(e["text"] for e in elements))
+
+    for item in items:
+        quote = item.get("evidence_quote")
+        location = item["source_location"]
+        if quote is None:
+            record(item, "no_quote")
+            continue
+        if location["locator_type"] == "web_context":
+            record(item, "external_context")
+            continue
+        target = _comparison_text(quote)
+        if not target:
+            record(item, "quote_not_found")
+            continue
+        candidates = []
+        locator_available = False
+        for element in elements:
+            position = element["source_spans"][0]["position"]
+            file_type = document["file_type"]
+            matches = False
+            if file_type == "pdf" and location.get("page") is not None:
+                # 현재 PDF 구조는 페이지·영역까지 제공하며 표/문단 번호는 추정하지 않는다.
+                locator_available = True
+                matches = position["page"] == location["page"]
+            elif file_type == "docx":
+                table, paragraph, cell = (location.get(k) for k in ("table_index", "paragraph_index", "cell"))
+                if cell is None and (table is not None or paragraph is not None):
+                    locator_available = True
+                    matches = ((table is None or position["table_index"] == table)
+                               and (paragraph is None or position["paragraph_index"] == paragraph))
+                elif cell is not None and table is not None:
+                    expected_cell = _cell_bounds(cell)
+                    if expected_cell is not None:
+                        locator_available = True
+                        # 셀 본문은 부모 cell의 위치에 연결한다.
+                        parent = element
+                        while parent.get("parent_id") is not None and parent["kind"] != "cell":
+                            parent = by_id[parent["parent_id"]]
+                        parent_position = parent["source_spans"][0]["position"]
+                        observed_cell = _cell_bounds(parent_position["cell"] or "")
+                        overlaps = observed_cell is not None and (
+                            observed_cell[0] <= expected_cell[2] and expected_cell[0] <= observed_cell[2]
+                            and observed_cell[1] <= expected_cell[3] and expected_cell[1] <= observed_cell[3])
+                        matches = (parent_position["table_index"] == table
+                                   and overlaps
+                                   and (paragraph is None or position["paragraph_index"] == paragraph))
+            elif file_type == "hwp":
+                section, paragraph = location.get("section"), location.get("paragraph_index")
+                if section is not None and paragraph is not None:
+                    locator_available = True
+                    matches = position["section"] == section and position["paragraph_index"] == paragraph
+            elif file_type == "image" and location.get("image_region") is not None:
+                expected, observed = location["image_region"], position["region"]
+                if observed is not None:
+                    locator_available = True
+                    region = dict(expected)
+                    if expected["unit"] == "percent":
+                        surface = document["surfaces"][0]
+                        for key in ("x", "width"):
+                            region[key] *= surface["width"] / 100
+                        for key in ("y", "height"):
+                            region[key] *= surface["height"] / 100
+                    cx, cy = observed["x"] + observed["width"] / 2, observed["y"] + observed["height"] / 2
+                    matches = (region["x"] <= cx <= region["x"] + region["width"]
+                               and region["y"] <= cy <= region["y"] + region["height"])
+            if matches:
+                candidates.append(element["text"])
+        at_location = _comparison_text("\n".join(candidates))
+        if locator_available and target in at_location:
+            record(item, "quote_at_locator")
+        elif target in full_text:
+            record(item, "quote_elsewhere" if locator_available else "quote_without_checkable_locator")
+        else:
+            record(item, "quote_not_found")
+    require(sum(categories.values()) == len(items), "evidence_denominator_mismatch")
+    result = {"items": len(items), "categories": dict(categories),
+            "human_review_status": "unconfirmed", "ocr_cer": None,
+            "comparison": "NFC_whitespace_substring_not_semantic_validation"}
+    if include_items:
+        result["item_results"] = item_results
+    return result
+
+
+def _private_file(path: Path, directory: Path) -> Path:
+    resolved = path.resolve()
+    require(resolved.is_relative_to(directory.resolve()) and not any(
+        p.is_symlink() for p in (path, *path.parents)), "unsafe_private_path")
+    require(path.is_file(), "private_file_missing")
+    return path
+
+
+def main(arguments=()) -> int:
+    """원본 해시를 확인하고 전처리·선택적 라벨 인용 검색의 집계만 출력한다."""
+    parser = argparse.ArgumentParser(description="전처리 보존·원문 인용 검색 보조 검사")
+    parser.add_argument("--all-documents", action="store_true")
+    parser.add_argument("--label-evidence", action="store_true")
+    options = parser.parse_args(arguments)
     directory = ROOT / "evaluation" / "documents"
     with (directory / "document_registry.csv").open(encoding="utf-8") as handle:
-        registry = {row["id"]: row for row in csv.DictReader(handle)}
+        registry_rows = list(csv.DictReader(handle))
+    if len({row["id"] for row in registry_rows}) != len(registry_rows):
+        print(json.dumps({"error_type": "duplicate_registry_id", "registry_rows": len(registry_rows),
+                          "documents": []}))
+        return 1
+    registry = {row["id"]: row for row in registry_rows}
     reports = []
-    for key in DOCUMENT_IDS:
+    for key in sorted(registry) if options.all_documents else DOCUMENT_IDS:
         try:
             row = registry[key]
-            path = directory / row["local_file"]
+            path = _private_file(directory / row["local_file"], directory / "originals")
             require(hashlib.sha256(path.read_bytes()).hexdigest() == row["sha256"], "hash_mismatch")
+            label = None
+            if options.label_evidence:
+                from jsonschema import Draft202012Validator, FormatChecker
+                from evaluation.validators.validate_dataset import SCHEMA, validate_one
+
+                require(re.fullmatch(r"[A-Za-z0-9_-]+", key) is not None, "invalid_document_id")
+                label_root = ROOT / "evaluation" / "labels" / "ground_truth"
+                label_path = _private_file(label_root / f"{key}_answer.json", label_root)
+                label = validate_one(label_path, Draft202012Validator(SCHEMA, format_checker=FormatChecker()))
+                require(label["document"]["document_id"] == key and
+                        label["document"]["sha256"] == row["sha256"] and
+                        label["document"]["local_file"] == path.relative_to(ROOT).as_posix(),
+                        "label_reference_mismatch")
             start = perf_counter()
             parsed = parse_document(str(path))
             parse_seconds = round(perf_counter() - start, 6)
+            if parsed.get("status") != "success" and label is not None:
+                reports.append({"id": key, "status": "failed", "error_type": "parse_failed",
+                                "label_evidence": audit_label_evidence(parsed, label)})
+                continue
             report = compare_parsed(parsed, key)
+            if label is not None:
+                report["label_evidence"] = audit_label_evidence(parsed, label)
             report["seconds"]["parsing"] = parse_seconds
             reports.append(report)
         except Exception as exc:
@@ -265,4 +430,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
