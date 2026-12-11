@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from enum import Enum
 import json
+from time import perf_counter
 from typing import Any
 
 from ai.date_value_utils import canonical_iso
@@ -1377,6 +1378,7 @@ def adapt_extraction_input(
     *,
     document_id: str,
     config: ExtractionInputConfig,
+    timing_observer: Callable[[str, float], None] | None = None,
 ) -> ExtractionInputAdapterResult:
     """공통 문서를 추출 입력으로 변환하고 불완전 입력은 fail-closed 처리한다."""
     _validate_config(config)
@@ -1404,6 +1406,7 @@ def adapt_extraction_input(
         return _failure_result(InputFailureKind.PARSING, mode, ["no_analysis_text"])
 
     working = deepcopy(document)
+    preparation_started = perf_counter()
     try:
         if mode == PreprocessingMode.ON:
             cleaned = clean_document(working, document_id=document_id)
@@ -1426,11 +1429,16 @@ def adapt_extraction_input(
         else:
             paragraphs, paragraph_sources, reasons = _raw_paragraphs(working)
     except (AttributeError, KeyError, TypeError, ValueError):
+        if timing_observer is not None:
+            timing_observer("preprocessing", perf_counter() - preparation_started)
         return _failure_result(
             InputFailureKind.PREPROCESSING,
             mode,
             ["input_adapter_error"],
         )
+
+    if timing_observer is not None:
+        timing_observer("preprocessing", perf_counter() - preparation_started)
 
     document_input = {
         "document_complete": not reasons and bool(paragraphs),
@@ -1493,12 +1501,15 @@ def adapt_extraction_input(
             "verified_warning_sources": verified_warning_sources,
         },
     )
+    rules_started = perf_counter()
     try:
         date_candidates, candidate_sources = _date_candidate_records(
             adapted,
             timezone_name=config.timezone_name,
         )
     except (KeyError, SourceRestorationError, TypeError, ValueError):
+        if timing_observer is not None:
+            timing_observer("rules", perf_counter() - rules_started)
         return _failure_result(
             InputFailureKind.PREPROCESSING,
             mode,
@@ -1507,6 +1518,8 @@ def adapt_extraction_input(
             paragraph_sources=paragraph_sources,
             ocr_warnings=ocr_warnings,
         )
+    if timing_observer is not None:
+        timing_observer("rules", perf_counter() - rules_started)
     document_input["date_candidates"] = date_candidates
     adapted.trace["candidate_sources"] = candidate_sources
     return adapted
