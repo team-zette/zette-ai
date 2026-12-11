@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import subprocess
 import hashlib
-import fcntl
+from contextlib import contextmanager
 from uuid import uuid4
 
 from ai.gemini_extractor import load_system_prompt
@@ -23,6 +23,42 @@ from evaluation.execution import (
 )
 from evaluation.validation_baseline import write_v1_baseline_bundle, load_v1_baseline_bundle
 from extraction import ExtractionInputConfig, PreprocessingMode
+
+
+@contextmanager
+def _exclusive_lock(path: Path):
+    """플랫폼별 비차단 배치 잠금을 획득하고 해제한다."""
+    with path.open('a+b') as lock:
+        if os.name == 'nt':
+            import msvcrt
+
+            # msvcrt.locking은 현재 위치부터 잠그므로 빈 파일에도 1바이트
+            # 영역을 확보한다. 잠금 파일은 기존 비공개 실행 디렉터리에 있다.
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
+                lock.write(b'\0')
+                lock.flush()
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                raise ValueError('같은 배치가 이미 실행 중입니다.') from None
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError('같은 배치가 이미 실행 중입니다.') from None
+            try:
+                yield
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def code_fingerprint() -> str:
@@ -191,15 +227,8 @@ def run_batch(manifest_path: Path, approval_path: Path, pricing_path: Path, outp
     output.parent.mkdir(parents=True, exist_ok=True)
     lock_path = output.with_name(output.name + '.lock')
     _private_path(lock_path, ROOT / 'evaluation/validation_reports')
-    with lock_path.open('a') as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError('같은 배치가 이미 실행 중입니다.') from None
-        try:
-            return _run_batch_locked(manifest_path, approval_path, pricing_path, output, resume=resume)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
+    with _exclusive_lock(lock_path):
+        return _run_batch_locked(manifest_path, approval_path, pricing_path, output, resume=resume)
 
 
 def _run_batch_locked(manifest_path: Path, approval_path: Path, pricing_path: Path, output: Path,

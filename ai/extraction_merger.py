@@ -881,8 +881,15 @@ def merge_extraction(
     document_input: dict[str, Any],
     *,
     evidence_trace: dict[str, EvidenceDiagnostic] | None = None,
+    validate_result: bool = True,
 ) -> HybridMergeResult:
-    """Gemini 중간값과 규칙 후보를 결합하고 응답 밖 추적을 반환한다."""
+    """Gemini 중간값과 규칙 후보를 결합하고 응답 밖 추적을 반환한다.
+
+    ``validate_result``는 기존 서비스 호출의 기본값인 ``True``를 유지한다.
+    평가 경로가 결합 직후의 V1을 보존해야 할 때만 ``False``를 사용하며, 이
+    경우에도 review-first 결합과 후보 근거 선택은 수행하고 최종 스키마·원문·
+    교차 필드 검증만 호출자에게 위임한다.
+    """
     prepared = _prepare_review_first(intermediate, document_input)
     _complete_explicit_application_steps(prepared, document_input)
 
@@ -895,22 +902,24 @@ def merge_extraction(
         source_trace=source_trace,
         evidence_trace=evidence_trace,
     )
-    # 순환 import를 피하면서 기존 Gemini 성공 경로와 동일한 스키마·lint를 재사용한다.
-    from ai.gemini_extractor import validate_extraction_result
+    if validate_result:
+        # 순환 import를 피하면서 기존 Gemini 성공 경로와 동일한 스키마·lint를 재사용한다.
+        from ai.gemini_extractor import validate_extraction_result
 
-    validate_extraction_result(result)
-    validate_grounding(
-    result,
-    document_input,
-    date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
-    source_trace=source_trace,
-    )
-    validate_cross_field_consistency(result)
+        validate_extraction_result(result)
+        validate_grounding(
+            result,
+            document_input,
+            date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
+            source_trace=source_trace,
+        )
+        validate_cross_field_consistency(result)
     return HybridMergeResult(
         result=result,
         merge_trace={
             "trace_version": "0.1.0",
             "date_candidate_policy": DateCandidatePolicy.REVIEW_FIRST.value,
+            "validation": "performed" if validate_result else "deferred",
             "records": _trace_records(intermediate, result, document_input),
         },
         source_trace=source_trace,

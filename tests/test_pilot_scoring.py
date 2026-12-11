@@ -143,6 +143,44 @@ def test_scope_alignment_uses_unique_evidence_and_location_not_normalized_value(
     assert 'EL-990' not in align_prediction_scopes(label,response,scopes)
 
 
+def test_scope_alignment_accepts_shorter_quote_and_scores_value_separately():
+    from evaluation.pilot_scoring import align_prediction_scopes
+
+    label = json.loads(FIXTURE.read_text())
+    response = {k: deepcopy(label[k]) for k in ('schema_version', 'fields')}
+    period = response['fields']['periods'][0]
+    period['item_id'] = 'PER-990'
+    period['evidence_quote'] = '2026년 11월 20일'
+    scopes = {i['item_id']: 'scope:' + i['item_id']
+              for values in label['fields'].values() for i in values}
+
+    prediction_scopes = align_prediction_scopes(label, response, scopes)
+    assert prediction_scopes['PER-990'] == scopes['PER-001']
+    report = score_known_items(label, response, scopes=scopes,
+                               prediction_scopes=prediction_scopes)
+    assert report['fields']['periods']['date_em'] == {
+        'numerator': 1, 'denominator': 1, 'value': 1.0, 'unknown_scope_count': 0,
+    }
+
+
+def test_short_quote_is_not_used_when_same_value_has_ambiguous_schedule_scope():
+    from evaluation.pilot_scoring import align_prediction_scopes
+
+    label = json.loads(FIXTURE.read_text())
+    duplicate = deepcopy(label['fields']['periods'][0])
+    duplicate['item_id'] = 'PER-002'
+    duplicate['evidence_quote'] = '다른 일정의 2026년 11월 20일까지'
+    label['fields']['periods'].append(duplicate)
+    response = {k: deepcopy(label[k]) for k in ('schema_version', 'fields')}
+    response['fields']['periods'] = [deepcopy(response['fields']['periods'][0])]
+    response['fields']['periods'][0]['item_id'] = 'PER-990'
+    response['fields']['periods'][0]['evidence_quote'] = '2026년 11월 20일'
+    scopes = {i['item_id']: 'scope:' + i['item_id']
+              for values in label['fields'].values() for i in values}
+
+    assert 'PER-990' not in align_prediction_scopes(label, response, scopes)
+
+
 def test_invalid_or_failed_response_ignores_output_scope_annotations_without_crashing():
     label=json.loads(FIXTURE.read_text())
     response={k:deepcopy(label[k]) for k in ('schema_version','fields')}

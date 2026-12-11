@@ -2,6 +2,8 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 import pytest
 from evaluation import pilot_cli as cli
 from evaluation.execution import digest, file_digest
@@ -256,6 +258,22 @@ def test_concurrent_batch_lock_fails_before_execute(tmp_path, monkeypatch):
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         with pytest.raises(ValueError,match='이미 실행'):
             cli.run_batch(manifest,ap,pp,output)
+
+
+def test_windows_lock_backend_uses_msvcrt_without_importing_fcntl(tmp_path, monkeypatch):
+    calls = []
+    fake_msvcrt = SimpleNamespace(
+        LK_NBLCK=1,
+        LK_UNLCK=2,
+        locking=lambda fd, mode, size: calls.append((fd, mode, size)),
+    )
+    monkeypatch.setitem(sys.modules, 'msvcrt', fake_msvcrt)
+    monkeypatch.setattr(cli.os, 'name', 'nt')
+
+    with cli._exclusive_lock(tmp_path / 'batch.lock'):
+        assert calls and calls[0][1:] == (fake_msvcrt.LK_NBLCK, 1)
+
+    assert calls[-1][1:] == (fake_msvcrt.LK_UNLCK, 1)
 
 
 def test_reused_quality_requires_complete_unchanged_input_contract(tmp_path, monkeypatch):

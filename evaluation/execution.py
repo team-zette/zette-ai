@@ -519,7 +519,11 @@ def _check_deadline(deadline: datetime, started: float | None = None,
 def _postprocess(intermediate: dict, adapted, mode: str,
                  before_validation: Callable | None = None) -> tuple[dict, dict | None]:
     if mode == "HYBRID":
-        merged = merge_extraction(deepcopy(intermediate), adapted.document_input)
+        # 결합 과정의 review-first 후보 선택은 유지하되, V1 캡처가 최종 원문
+        # 검증보다 앞서도록 서비스 기본 검증을 평가 경로에서만 위임한다.
+        merged = merge_extraction(
+            deepcopy(intermediate), adapted.document_input, validate_result=False,
+        )
         response, trace = merged.result, merged.merge_trace
     else:
         gemini_input = deepcopy(adapted.document_input)
@@ -589,7 +593,8 @@ def execute_evaluation(
         "model_id": config.model_id, "generation_settings": deepcopy(GENERATION_SETTINGS),
         "max_output_tokens": config.max_output_tokens,
         "response_policy": {"json_repair": False, "quote_repair": False,
-                            "shared_date_validation": "REVIEW_FIRST"},
+                            "shared_date_validation": "REVIEW_FIRST",
+                            "hybrid_merge_validation": "deferred_until_after_v1_capture"},
         "prompt_sha256": digest(config.system_instruction), "versions": deepcopy(config.versions),
         "preprocessing_mode": config.input_config.preprocessing_mode.value,
         "input_budget": config.input_config.budget, "timeout_sec": config.timeout_sec,

@@ -459,6 +459,39 @@ def test_pre_validation_snapshot_survives_validation_failure(tmp_path, monkeypat
     assert all(x["status"] == "failure" for x in report["runs"] if x["mode"] != "RULE_ONLY")
 
 
+def test_hybrid_v1_capture_precedes_final_grounding_validation(tmp_path, monkeypatch):
+    from ai import extraction_merger
+
+    document, config, provider, parser = sample(tmp_path)
+    parsed = parser(str(document.source_path), deadline_at=datetime.now(timezone.utc))
+    common = execution.build_common_document(parsed)
+    adapted = execution.adapt_extraction_input(
+        common, document_id=document.document_id, config=config.input_config,
+    )
+    intermediate = json.loads(provider.raw)
+    events = []
+
+    monkeypatch.setattr(
+        extraction_merger,
+        "validate_grounding",
+        lambda *_args, **_kwargs: events.append("merge_grounding"),
+    )
+    monkeypatch.setattr(
+        execution,
+        "validate_grounding",
+        lambda *_args, **_kwargs: events.append("final_grounding"),
+    )
+
+    execution._postprocess(
+        intermediate,
+        adapted,
+        "HYBRID",
+        lambda _response, trace: events.append(("v1_capture", trace["validation"])),
+    )
+
+    assert events == [("v1_capture", "deferred"), "final_grounding"]
+
+
 def test_meter_native_sdk_serializes_complete_request_without_vertex_only_argument(monkeypatch):
     import httpx
     from google import genai

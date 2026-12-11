@@ -10,12 +10,34 @@ from copy import deepcopy
 import math
 import re
 from typing import Any, Iterable, Mapping, Sequence
+import unicodedata
 
 from ai.extraction_normalizer import DEFAULTS, FIELDS
 from evaluation.extraction_metrics import _signature, _valid_response, POLICY_VERSION
 
 
 ADAPTER_VERSION = "pilot-rule-adapter-1.0.0"
+
+
+def _evidence_text(value: Any) -> str:
+    """인용 범위 비교용 텍스트를 공백·유니코드 차이와 분리해 정규화한다."""
+    if not isinstance(value, str):
+        return ""
+    return "".join(unicodedata.normalize("NFC", value).split())
+
+
+def _same_evidence_range(left: dict, right: dict) -> bool:
+    """같은 위치에서 인용 범위만 달라진 경우를 같은 근거로 본다.
+
+    한쪽 인용이 다른 쪽에 포함되어야 하므로, 같은 날짜가 반복되는 서로 다른
+    일정·조건의 인용은 위치가 같아도 연결하지 않는다. 두 정답 후보가 모두
+    포함되는 경우에는 호출부가 유일성 검사를 통해 연결을 보류한다.
+    """
+    quote = _evidence_text(left.get("evidence_quote"))
+    other_quote = _evidence_text(right.get("evidence_quote"))
+    if not quote or not other_quote:
+        return False
+    return quote in other_quote or other_quote in quote
 
 
 def rule_candidates_response(candidates: Sequence[dict], paragraphs: Sequence[dict] = ()) -> dict:
@@ -57,10 +79,13 @@ def rule_candidates_response(candidates: Sequence[dict], paragraphs: Sequence[di
 
 def align_prediction_scopes(label: dict, response: dict | None,
                             scopes: Mapping[str, str]) -> dict[str, str]:
-    """평가 주석만 원문 인용·물리 주소로 정렬한다. 값/ID 일치는 사용하지 않는다.
+    """평가 주석만 원문 근거·물리 주소로 정렬한다. 값/ID 일치는 사용하지 않는다.
 
-    같은 필드의 공백 정규화된 인용과 공유 물리 주소가 일치하는 유일한 범위만
-    연결한다. 위치가 없는 부재 판정은 같은 부재 상태의 범위가 유일할 때만 연결한다.
+    같은 필드에서 인용 범위가 서로 포함되고 공유 물리 주소가 일치하는 유일한
+    후보만 연결한다. 따라서 인용을 날짜 부분으로 줄인 경우에는 값 비교 전에
+    같은 근거로 연결되지만, 같은 날짜를 가진 서로 다른 일정·조건은 전체 인용
+    범위가 달라 연결되지 않는다. 위치가 없는 부재 판정은 같은 부재 상태의
+    범위가 유일할 때만 연결한다.
     이 주석은 모델 입력에 포함하지 않는다.
     """
     if not isinstance(response, dict) or not isinstance(response.get("fields"), dict):
@@ -74,8 +99,6 @@ def align_prediction_scopes(label: dict, response: dict | None,
                 if status in {"not_found", "not_applicable", "insufficient_evidence"}:
                     anchored = status == truth.get("item_status")
                 else:
-                    quote = " ".join((prediction.get("evidence_quote") or "").split())
-                    other_quote = " ".join((truth.get("evidence_quote") or "").split())
                     left = prediction.get("source_location") or {}
                     right = truth.get("source_location") or {}
                     # Physical address is necessary; a global repeated title is not a scope.
@@ -84,7 +107,8 @@ def align_prediction_scopes(label: dict, response: dict | None,
                     conflicts = [key for key in (*shared, "section")
                                  if left.get(key) is not None and right.get(key) is not None
                                  and left[key] != right[key]]
-                    anchored = bool(quote and quote == other_quote and shared and not conflicts)
+                    anchored = bool(shared and not conflicts
+                                    and _same_evidence_range(prediction, truth))
                 if anchored and truth["item_id"] in scopes:
                     matches.append(scopes[truth["item_id"]])
             if len(set(matches)) == 1:
