@@ -87,6 +87,35 @@ def test_same_date_keeps_distinct_schedule_purposes():
     ]
 
 
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("장학 사업 활동 기간: 2026년 1월 1일~1월 31일", "장학 사업 활동 기간"),
+        ("신청자 활동 기간: 2026년 1월 1일~1월 31일", "신청자 활동 기간"),
+    ],
+)
+def test_schedule_title_prefers_contextual_purpose(source, expected):
+    assert schedule_title("periods", _item(0, source, period=True)) == expected
+
+
+def test_schedule_title_handles_compound_purpose_without_partial_match():
+    source = "장학금 보완 서류 기간: 2026년 1월 1일~1월 31일"
+    assert schedule_title("periods", _item(0, source, period=True)) == "장학금 보완 서류 기간"
+
+    source = "장학금 보완 서류 제출 마감: 2026년 1월 31일"
+    assert schedule_title("final_deadlines", _item(0, source)) == "장학금 보완 서류 마감"
+
+
+def test_schedule_title_does_not_duplicate_purpose_or_suffix():
+    source = "장학 사업 기간: 2026년 1월 1일~1월 31일"
+    assert schedule_title("periods", _item(0, source, period=True)) == "장학 사업 기간"
+
+
+def test_schedule_title_keeps_fallback_for_ambiguous_purpose():
+    source = "장학 프로그램 일정: 2026년 1월 1일~1월 31일"
+    assert schedule_title("periods", _item(0, source, period=True)) is None
+
+
 def test_date_without_purpose_has_no_fabricated_title():
     item = {"item_status": "present", "evidence_quote": "2026년 1월 31일", "source_value": "2026년 1월 31일"}
     assert schedule_title("periods", item, "2026년 1월 31일") is None
