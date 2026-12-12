@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 import math
+from pathlib import Path
 import re
 from typing import Any, Iterable, Mapping, Sequence
 import unicodedata
@@ -18,6 +19,7 @@ from evaluation.extraction_metrics import _signature, _valid_response, POLICY_VE
 
 
 ADAPTER_VERSION = "pilot-rule-adapter-1.0.0"
+SCOPE_ALIGNMENT_VERSION = "pilot-scope-alignment-1.1.0"
 
 
 def _evidence_text(value: Any) -> str:
@@ -39,6 +41,75 @@ def _same_evidence_range(left: dict, right: dict) -> bool:
     if not quote or not other_quote:
         return False
     return quote in other_quote or other_quote in quote
+
+
+def source_image_dimensions(path: Path) -> tuple[int, int] | None:
+    """Return raw raster dimensions used by image OCR, without rotating/resizing."""
+    try:
+        from PIL import Image
+
+        with Image.open(path) as image:
+            if image.format not in {"PNG", "JPEG"}:
+                return None
+            return image.size
+    except (OSError, ValueError):
+        return None
+
+
+def _canonical_hwp_section(location: Mapping[str, Any]) -> str | None:
+    section = location.get("section")
+    if not isinstance(section, str):
+        return None
+    if location.get("locator_type") == "hwp_section" and section.startswith("BodyText/"):
+        return section.removeprefix("BodyText/")
+    return section
+
+
+def _pixel_region(region: Mapping[str, Any], dimensions: tuple[int, int]
+                  ) -> tuple[float, float, float, float] | None:
+    try:
+        x, y, width, height = (float(region[key]) for key in ("x", "y", "width", "height"))
+        image_width, image_height = dimensions
+    except (KeyError, TypeError, ValueError):
+        return None
+    if (not all(math.isfinite(value) for value in (x, y, width, height))
+            or width <= 0 or height <= 0
+            or type(image_width) is not int or type(image_height) is not int
+            or image_width <= 0 or image_height <= 0):
+        return None
+    if region.get("unit") == "percent":
+        if x < 0 or y < 0 or x + width > 100 or y + height > 100:
+            return None
+        x, width = x * image_width / 100, width * image_width / 100
+        y, height = y * image_height / 100, height * image_height / 100
+    elif region.get("unit") != "pixel":
+        return None
+    if x < 0 or y < 0 or x + width > image_width + 1 or y + height > image_height + 1:
+        return None
+    return x, y, width, height
+
+
+def _same_image_region(left: Any, right: Any,
+                       dimensions: tuple[int, int] | None) -> bool:
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return False
+    if left.get("unit") == right.get("unit"):
+        return left == right
+    if dimensions is None:
+        return False
+    a, b = _pixel_region(left, dimensions), _pixel_region(right, dimensions)
+    if a is None or b is None:
+        return False
+
+    def contains(outer, inner):
+        ox, oy, ow, oh = outer
+        ix, iy, iw, ih = inner
+        return (ix >= ox - 1 and iy >= oy - 1
+                and ix + iw <= ox + ow + 1 and iy + ih <= oy + oh + 1)
+
+    # A precise OCR box may sit inside a broader human-annotated source region.
+    # Quote containment and one-to-one matching are still required by the caller.
+    return contains(a, b) or contains(b, a)
 
 
 def rule_candidates_response(candidates: Sequence[dict], paragraphs: Sequence[dict] = ()) -> dict:
@@ -83,7 +154,8 @@ def rule_candidates_response(candidates: Sequence[dict], paragraphs: Sequence[di
 
 
 def align_prediction_scopes(label: dict, response: dict | None,
-                            scopes: Mapping[str, str]) -> dict[str, str]:
+                            scopes: Mapping[str, str], *,
+                            image_dimensions: tuple[int, int] | None = None) -> dict[str, str]:
     """평가 주석만 원문 근거·물리 주소로 정렬한다. 값/ID 일치는 사용하지 않는다.
 
     같은 필드에서 인용 범위가 서로 포함되고 공유 물리 주소가 일치하는 유일한
@@ -109,9 +181,16 @@ def align_prediction_scopes(label: dict, response: dict | None,
                     # Physical address is necessary; a global repeated title is not a scope.
                     shared = [key for key in ("page", "paragraph_index", "table_index", "cell", "image_region")
                               if left.get(key) is not None and right.get(key) is not None]
-                    conflicts = [key for key in (*shared, "section")
-                                 if left.get(key) is not None and right.get(key) is not None
+                    conflicts = [key for key in shared if key != "image_region"
                                  and left[key] != right[key]]
+                    if "image_region" in shared and not _same_image_region(
+                        left["image_region"], right["image_region"], image_dimensions,
+                    ):
+                        conflicts.append("image_region")
+                    left_section, right_section = (_canonical_hwp_section(left), _canonical_hwp_section(right))
+                    if (left_section is not None and right_section is not None
+                            and left_section != right_section):
+                        conflicts.append("section")
                     anchored = bool(shared and not conflicts
                                     and _same_evidence_range(prediction, truth))
                 if anchored and truth["item_id"] in scopes:
@@ -222,7 +301,8 @@ def score_known_items(
                         "value": date_numerator / len(eligible_dates) if eligible_dates and not unknown else None,
                         "unknown_scope_count": min(unknown, len(eligible_dates))},
         }
-    return {"metric_policy_version": POLICY_VERSION, "fields": fields,
+    return {"metric_policy_version": POLICY_VERSION,
+            "scope_alignment_version": SCOPE_ALIGNMENT_VERSION, "fields": fields,
             "unknown_scope_count": total_unknown, "response_schema_valid": bool(valid),
             "denominator": sum(f["denominator"] for f in fields.values()),
             "numerator": sum(f["numerator"] for f in fields.values()),

@@ -163,6 +163,58 @@ def test_scope_alignment_accepts_shorter_quote_and_scores_value_separately():
     }
 
 
+def test_hwp_storage_stream_alias_matches_only_same_section_paragraph_and_quote():
+    from evaluation.pilot_scoring import align_prediction_scopes
+
+    label = json.loads(FIXTURE.read_text())
+    truth = label['fields']['periods'][0]
+    truth['source_location'].update(
+        locator_type='hwp_section', section='BodyText/Section0', paragraph_index=8,
+    )
+    response = {k: deepcopy(label[k]) for k in ('schema_version', 'fields')}
+    prediction = response['fields']['periods'][0]
+    prediction['item_id'] = 'PER-990'
+    prediction['normalized_value']['start_iso'] = '2026-11-03'
+    prediction['source_location'].update(
+        locator_type='hwp_section', section='Section0', paragraph_index=8,
+    )
+    scopes = {item['item_id']: f"gold:{item['item_id']}"
+              for values in label['fields'].values() for item in values}
+
+    assert align_prediction_scopes(label, response, scopes)['PER-990'] == scopes[truth['item_id']]
+    prediction['source_location']['paragraph_index'] = 4
+    assert 'PER-990' not in align_prediction_scopes(label, response, scopes)
+
+
+def test_image_scope_unit_conversion_requires_known_dimensions_and_nested_boxes():
+    from evaluation.pilot_scoring import align_prediction_scopes
+
+    label = json.loads(FIXTURE.read_text())
+    truth = label['fields']['periods'][0]
+    truth['source_location'].update(locator_type='image_region', image_region={
+        'x': 50, 'y': 30, 'width': 25, 'height': 10, 'unit': 'percent',
+    })
+    response = {k: deepcopy(label[k]) for k in ('schema_version', 'fields')}
+    prediction = response['fields']['periods'][0]
+    prediction['item_id'] = 'PER-990'
+    prediction['source_location'].update(locator_type='image_region', image_region={
+        'x': 430, 'y': 340, 'width': 80, 'height': 20, 'unit': 'pixel',
+    })
+    scopes = {item['item_id']: f"gold:{item['item_id']}"
+              for values in label['fields'].values() for item in values}
+
+    assert 'PER-990' not in align_prediction_scopes(label, response, scopes)
+    aligned = align_prediction_scopes(
+        label, response, scopes, image_dimensions=(800, 1000),
+    )
+    assert aligned['PER-990'] == scopes[truth['item_id']]
+
+    prediction['source_location']['image_region']['x'] = 700
+    assert 'PER-990' not in align_prediction_scopes(
+        label, response, scopes, image_dimensions=(800, 1000),
+    )
+
+
 def test_short_quote_is_not_used_when_same_value_has_ambiguous_schedule_scope():
     from evaluation.pilot_scoring import align_prediction_scopes
 

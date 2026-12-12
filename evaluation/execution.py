@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
@@ -44,6 +44,19 @@ def digest(value: Any) -> str:
 
 def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _serialize_model_input(model_input: dict[str, Any]) -> str:
+    """Serialize the compact API projection while retaining full local evidence."""
+    from ai.gemini_input import serialize_gemini_input
+
+    paragraphs = model_input.get("paragraphs")
+    adapted = (
+        isinstance(paragraphs, list)
+        and all(isinstance(item, dict) and "input_index" in item for item in paragraphs)
+        and isinstance(model_input.get("date_candidates"), list)
+    )
+    return serialize_gemini_input(model_input, adapted=adapted, mode="compact")
 
 
 class EvaluationExecutionError(ValueError):
@@ -108,12 +121,12 @@ class EvaluationConfig:
         "ocr_version": "runtime-not-measured", "code_revision": "not-measured",
     })
 
-    def validate(self) -> None:
+    def validate(self, *, require_model: bool = True) -> None:
         if self.execution_origin not in {"synthetic", "actual"}:
             raise EvaluationExecutionError("실행 출처가 잘못되었습니다.")
-        if not isinstance(self.model_id, str) or not self.model_id.strip():
+        if require_model and (not isinstance(self.model_id, str) or not self.model_id.strip()):
             raise EvaluationExecutionError("명시적 모델 ID가 필요합니다.")
-        if not self.system_instruction or not isinstance(self.system_instruction, str):
+        if require_model and (not self.system_instruction or not isinstance(self.system_instruction, str)):
             raise EvaluationExecutionError("고정 프롬프트가 필요합니다.")
         if (type(self.timeout_sec) not in {int, float} or not math.isfinite(self.timeout_sec)
                 or not 0 < self.timeout_sec <= 180):
@@ -133,10 +146,10 @@ class EvaluationConfig:
             raise EvaluationExecutionError("실제 파서·OCR·코드 버전을 고정해야 합니다.")
         if (type(self.input_config.budget) is not int or self.input_config.budget <= 0
                 or not callable(self.input_config.measure)):
-            raise EvaluationExecutionError("동일 입력 예산과 계측기가 필요합니다.")
-        if self.execution_origin == "actual" and self.measurement_basis != "operational_tokens":
+            raise EvaluationExecutionError("입력 구성에는 로컬 예산과 계측기가 필요합니다.")
+        if require_model and self.execution_origin == "actual" and self.measurement_basis != "operational_tokens":
             raise EvaluationExecutionError("실제 실행은 운영 토큰 계측 기준이 필요합니다.")
-        if self.execution_origin == "synthetic" and self.measurement_basis != "test_unicode_codepoints":
+        if require_model and self.execution_origin == "synthetic" and self.measurement_basis != "test_unicode_codepoints":
             raise EvaluationExecutionError("합성 계측을 운영 토큰으로 표시할 수 없습니다.")
 
 
@@ -404,6 +417,7 @@ class GeminiEvaluationProvider:
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
             raise ProviderFailure("MISSING_API_KEY", [])
+        model_contents = _serialize_model_input(model_input)
         reserve_cost = 0.0
         exact_input_tokens = None
         if config.execution_origin == "actual":
@@ -412,7 +426,7 @@ class GeminiEvaluationProvider:
             meter = config.input_config.measure
             if not isinstance(meter, GeminiTokenMeter) or meter.model_id != config.model_id:
                 raise EvaluationExecutionError("실제 공급자에는 동일 모델의 토큰 계측기가 필요합니다.")
-            exact_input_tokens = meter.count_request(json.dumps(model_input, ensure_ascii=False),
+            exact_input_tokens = meter.count_request(model_contents,
                                                     config.system_instruction)
             if exact_input_tokens > config.input_config.budget:
                 raise EvaluationExecutionError("실제 모델 요청이 토큰 예산을 초과합니다.")
@@ -434,7 +448,7 @@ class GeminiEvaluationProvider:
                 attempt.update(reserved_cost_usd=reserve_cost, exact_input_tokens=exact_input_tokens)
                 attempts.append(attempt)
                 response = client.models.generate_content(
-                    model=config.model_id, contents=json.dumps(model_input, ensure_ascii=False),
+                    model=config.model_id, contents=model_contents,
                     config=types.GenerateContentConfig(system_instruction=config.system_instruction,
                                                        max_output_tokens=config.max_output_tokens,
                                                        candidate_count=1,
@@ -554,12 +568,13 @@ def execute_evaluation(
     실제 실행 전 검수 게이트를 통과해야 한다. 동일 배치의 모든 호출은 같은 budget을
     전달해야 하며, 반환한 원시 응답·추적·상세 보고서는 공개 저장하지 않는다.
     """
-    config.validate()
+    rule_only = phase == "operational" and mode == "RULE_ONLY"
+    config.validate(require_model=not rule_only)
     budget.validate()
     if phase not in {"quality", "operational"} or (phase == "operational" and mode not in MODES):
         raise EvaluationExecutionError("평가 종류·모드가 잘못되었습니다.")
-    network = getattr(provider, "network_allowed", None)
-    if type(network) is not bool or (config.execution_origin == "synthetic" and network):
+    network = False if rule_only else getattr(provider, "network_allowed", None)
+    if not rule_only and (type(network) is not bool or (config.execution_origin == "synthetic" and network)):
         raise EvaluationExecutionError("합성 검증에서 네트워크 공급자를 사용할 수 없습니다.")
     if config.execution_origin == "actual":
         if document.synthetic:
@@ -589,6 +604,9 @@ def execute_evaluation(
         "execution_origin": "LIVE_GEMINI" if network else "MOCK_PROVIDER",
         "performance_evaluation": config.execution_origin == "actual" and network,
         "measurement_status": "measured" if config.execution_origin == "actual" and network else "synthetic_contract_check",
+        "input_adaptation_measurement_basis": (
+            "local_unicode_codepoints" if rule_only else config.measurement_basis
+        ),
         "started_at": started_at.isoformat(), "deadline_at": deadline.isoformat(),
         "model_id": config.model_id, "generation_settings": deepcopy(GENERATION_SETTINGS),
         "max_output_tokens": config.max_output_tokens,
@@ -631,8 +649,14 @@ def execute_evaluation(
         report["stages_sec"][stage] = time.perf_counter() - stage_start
         stage, stage_start = "input_adaptation", time.perf_counter()
         measured = {}
+        # Standalone A uses only deterministic local sizing. The model request
+        # meter is reserved for B/C after their shared input has been built.
+        adapter_config = (
+            replace(config.input_config, measure=lambda text: len(text))
+            if rule_only else config.input_config
+        )
         adapted = adapt_extraction_input(common, document_id=document.document_id,
-                                         config=config.input_config,
+                                         config=adapter_config,
                                          timing_observer=lambda key, value: measured.update({key: value}))
         report["stages_sec"].update(measured)
         report["stages_sec"]["input_adapter_overhead"] = max(
@@ -654,27 +678,39 @@ def execute_evaluation(
                                   "template": deepcopy(config.input_config.template),
                                   "annotations": deepcopy(config.input_config.annotations),
                                   "contexts": deepcopy(config.input_config.contexts)}
-        stage, stage_start = "model_input_budget", time.perf_counter()
-        request_text = json.dumps({"contents": model_input, "system_instruction": config.system_instruction,
-                                   "generation_settings": GENERATION_SETTINGS},
-                                  ensure_ascii=False, sort_keys=True)
-        measured_request = config.input_config.measure(request_text)
-        if type(measured_request) is not int or measured_request < 0:
-            raise EvaluationExecutionError("전체 요청 계측값은 0 이상의 정수여야 합니다.")
-        report["model_request_measured_size"] = measured_request
-        report["request_measurement_scope"] = "serialized_content_instruction_settings"
-        if measured_request > config.input_config.budget:
-            raise EvaluationExecutionError("최종 단일 모델 요청이 고정 예산을 초과합니다.")
-        report["stages_sec"][stage] = time.perf_counter() - stage_start
-        check_deadline()
         modes = MODES if phase == "quality" else (mode,)
         if "RULE_ONLY" in modes:
             report["runs"].append({"mode": "RULE_ONLY", "status": "success",
+                                   "model_input_budget_evaluated": False,
+                                   "model_api_calls": 0, "token_count_api_calls": 0,
                                    "payload_type": "rule_candidates",
                                    "date_candidates": deepcopy(adapted.document_input["date_candidates"]),
                                    "supported_fields": ["periods", "final_deadlines"],
                                    "unsupported_fields": [f for f in FIELDS if f not in {"periods", "final_deadlines"}]})
         if any(m in {"GEMINI_ONLY", "HYBRID"} for m in modes):
+            stage, stage_start = "model_input_budget", time.perf_counter()
+            model_contents = _serialize_model_input(model_input)
+            report["serialized_model_input_sha256"] = digest(model_contents)
+            meter = config.input_config.measure
+            if isinstance(meter, GeminiTokenMeter):
+                measured_request = meter.count_request(model_contents, config.system_instruction)
+                measurement_scope = "compact_model_json_and_system_instruction_tokens"
+            else:
+                request_text = json.dumps({
+                    "contents": json.loads(model_contents),
+                    "system_instruction": config.system_instruction,
+                    "generation_settings": GENERATION_SETTINGS,
+                }, ensure_ascii=False, sort_keys=True)
+                measured_request = meter(request_text)
+                measurement_scope = "compact_serialized_request_envelope_test_codepoints"
+            if type(measured_request) is not int or measured_request < 0:
+                raise EvaluationExecutionError("전체 요청 계측값은 0 이상의 정수여야 합니다.")
+            report["model_request_measured_size"] = measured_request
+            report["request_measurement_scope"] = measurement_scope
+            if measured_request > config.input_config.budget:
+                raise EvaluationExecutionError("최종 단일 모델 요청이 고정 예산을 초과합니다.")
+            report["stages_sec"][stage] = time.perf_counter() - stage_start
+            check_deadline()
             stage, stage_start = "model", time.perf_counter()
             supplied = provider.generate(deepcopy(model_input), config, deadline, budget)
             # 관측 자료는 계약 검증 실패 시에도 비공개 보고서에서 잃지 않는다.
