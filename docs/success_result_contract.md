@@ -84,6 +84,28 @@ AI·백엔드 연동 협의의 미결 항목을 따른다.
 `file`에서 식별한다. 평가 시에는 백엔드 또는 평가기가 동일 문서의 정답표와
 성공 결과를 `analysis_job_id` 및 SHA-256으로 연결한다.
 
+`periods`와 `final_deadlines`의 각 항목은 선택 속성 `title`(비어 있지 않은
+문자열)을 가질 수 있다. 이 값은 해당 일정의 목적을 나타내는 간결한 한국어
+제목이며 날짜값이나 문서 전체의 제목이 아니다. 원문 인용 및 해당 문단의
+일정 문맥에서 목적을 확인한 경우에만 생성한다. 확인할 수 없는 일정,
+`not_found` 및 `unverified` 항목에서는 생략한다. 기존 title 없는 응답도
+유효하며, 소비자는 누락 시 `source_value`와 `normalized_value`를 표시하거나
+사용자에게 제목 입력을 요청할 수 있다. 날짜만으로 제목을 만들지 않는다.
+
+```json
+{
+  "analysis_result": {
+    "fields": {
+      "periods": [{"item_id": "PER-001", "title": "월세 지원 신청 기간", "source_value": "월세 지원 신청 기간: 2026년 1월 1일~2026년 1월 31일", "normalized_value": {"date_type": "date_range"}}],
+      "final_deadlines": [{"item_id": "DL-001", "title": "월세 지원 보완 서류 마감", "source_value": "월세 지원 보완 서류 마감: 2026년 2월 5일", "normalized_value": {"date_type": "exact_date"}}]
+    }
+  }
+}
+```
+
+위 조각은 title 위치를 보여주는 축약 예시다. 전체 응답에는 다른 필수 속성과
+나머지 네 필드 배열이 함께 포함된다. title은 기존 추출 정확성 평가에 추가하지 않는다.
+
 ## 5. 항목 공통 계약
 
 여섯 배열은 모두 존재해야 하며 각각 하나 이상의 항목을 가진다. 여러 조건,
