@@ -607,10 +607,16 @@
       "expected": [
         {
           "source_text": "2026년 5월 31일 18시",
-          "normalized_value": null,
-          "review_reasons": [
-            "normalization_uncertain"
-          ]
+          "normalized_value": {
+            "date_type": "exact_datetime",
+            "start_iso": "2026-05-31T18:00:00+09:00",
+            "end_iso": "2026-05-31T18:00:00+09:00",
+            "timezone": "Asia/Seoul",
+            "precision": "minute",
+            "conflict_values": [],
+            "notes": null
+          },
+          "review_reasons": []
         }
       ]
     },

@@ -18,6 +18,7 @@ from api import service
 from ai.extraction_errors import InferenceError, OutputValidationError
 from ai.extraction_merger import merge_extraction
 from ai.extraction_normalizer import FIELDS, normalize_extraction
+from ai.extraction_validator import validate_cross_field_consistency
 from ai.omission_detection import missing_field_signals
 from extraction import ExtractionInputConfig, PreprocessingMode, adapt_extraction_input
 from parser.document_parser import parse_document
@@ -36,6 +37,31 @@ def _request_context() -> dict:
         "attempt_id": "attempt-test-001",
         "ai_execution_id": None,
     }
+
+
+def test_cross_field_diagnostic_logs_rule_and_safe_ids_only(caplog):
+    private = "private@example.invalid"
+    result = {"fields": {field: [] for field in FIELDS}}
+    result["fields"]["required_actions"] = [{
+        "item_id": "ACT-001", "item_status": "present",
+        "normalized_value": {
+            "due_date": {"date_type": "exact_date"},
+            "dependency_item_ids": ["DL-001", private],
+        },
+    }]
+    with pytest.raises(OutputValidationError) as caught:
+        validate_cross_field_consistency(result)
+    analysis_execution._log_output_validation_failure(
+        caught.value, "inference", {"analysis_job_id": "2046", "attempt_id": "42"}, "offline-test",
+    )
+    assert private not in caplog.text
+    payload = json.loads(caplog.records[-1].message.removeprefix("ai_output_validation_failed "))
+    assert payload["validation_step"] == "cross_field_consistency"
+    assert payload["cross_field_issues"] == [
+        {"rule": "INVALID_DEPENDENCY_REFERENCE", "item_id": "ACT-001", "related_item_ids": ["DL-001"]},
+        {"rule": "INVALID_DEPENDENCY_REFERENCE", "item_id": "ACT-001", "related_item_ids": []},
+        {"rule": "DUE_DATE_WITHOUT_DEADLINE", "item_id": "ACT-001", "related_item_ids": ["DL-001"]},
+    ]
 
 
 def _file_metadata() -> dict:
@@ -83,7 +109,8 @@ def test_jpg_step3_has_contextual_eligibility_and_deadline_candidates(monkeypatc
     path = Path(__file__).resolve().parents[1] / "samples" / "test_notice.jpg"
     parsed = parse_document(str(path))
     assert parsed["status"] == "success"
-    assert parsed["result"]["ocr_pass_count"] <= 5
+    # The title and one noisy condition may each use one additional region pass.
+    assert parsed["result"]["ocr_pass_count"] <= 7
     doc = adapt_extraction_input(build_common_document(parsed), document_id="jpg-step3-offline",
                                  config=ExtractionInputConfig(budget=100_000, measure=len)).document_input
     fields = merge_extraction({"fields": {field: [] for field in FIELDS}}, doc).result["fields"]

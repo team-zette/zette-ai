@@ -9,14 +9,14 @@ from datetime import date, datetime, timedelta, timezone
 
 SPACE = r"[ \t]*"
 DAY = (
-    rf"(?:[0-9]{{4}}년{SPACE}[0-9]{{1,2}}월{SPACE}[0-9]{{1,2}}일"
+    rf"(?:[0-9]{{4}}{SPACE}년{SPACE}[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
     rf"|[0-9]{{4}}[-./]{SPACE}[0-9]{{1,2}}[-./]{SPACE}[0-9]{{1,2}}\.?"
-    rf"|[0-9]{{1,2}}월{SPACE}[0-9]{{1,2}}일"
+    rf"|[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
     rf"|[0-9]{{1,2}}\.{SPACE}[0-9]{{1,2}}\.?"
-    rf"|[0-9]{{4}}년(?:{SPACE}[0-9]{{1,2}}월)?|[0-9]{{1,2}}일)"
+    rf"|[0-9]{{4}}{SPACE}년(?:{SPACE}[0-9]{{1,2}}{SPACE}월)?|[0-9]{{1,2}}{SPACE}일)"
 )
-TIME = rf"(?:{SPACE}(?:오전|오후)?{SPACE}[0-9]{{1,2}}(?::[0-9]{{1,2}}(?::[0-9]{{2}}(?![0-9]))?|시(?:{SPACE}[0-9]{{1,2}}분)?))"
-WEEKDAY = rf"(?:{SPACE}\([월화수목금토일]\))?"
+TIME = rf"(?:{SPACE}(?:오전|오후)?{SPACE}[0-9]{{1,2}}(?::[0-9]{{1,2}}(?::[0-9]{{2}}(?![0-9]))?|{SPACE}시(?!{SPACE}간)(?:{SPACE}[0-9]{{1,2}}{SPACE}분)?))"
+WEEKDAY = rf"(?:{SPACE}\({SPACE}[월화수목금토일]{SPACE}\))?"
 POINT = rf"{DAY}{WEEKDAY}(?:{TIME})?"
 EXPRESSION = re.compile(
     rf"(?<![0-9A-Za-z./-])(?P<left>{POINT})"
@@ -89,7 +89,7 @@ def _value(kind: str, start: str | None = None, end: str | None = None,
 def _point(text: str, zone: str | None, *, range_year: int | None = None) -> tuple[str | None, str, str | None]:
     """완전 날짜 또는 동일 범위에서 연도만 생략된 종료점을 정규화한다."""
     full = re.fullmatch(
-        rf"(?P<day>[0-9]{{4}}년{SPACE}[0-9]{{1,2}}월{SPACE}[0-9]{{1,2}}일"
+        rf"(?P<day>[0-9]{{4}}{SPACE}년{SPACE}[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
         rf"|[0-9]{{4}}[-./]{SPACE}[0-9]{{1,2}}[-./]{SPACE}[0-9]{{1,2}}\.?)"
         rf"{WEEKDAY}(?P<time>{TIME})?", text,
     )
@@ -97,7 +97,7 @@ def _point(text: str, zone: str | None, *, range_year: int | None = None) -> tup
         year, month, day = map(int, re.findall(r"[0-9]+", full["day"]))
     else:
         full = re.fullmatch(
-            rf"(?P<day>[0-9]{{1,2}}월{SPACE}[0-9]{{1,2}}일|[0-9]{{1,2}}\.{SPACE}[0-9]{{1,2}}\.?)"
+            rf"(?P<day>[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일|[0-9]{{1,2}}\.{SPACE}[0-9]{{1,2}}\.?)"
             rf"{WEEKDAY}(?P<time>{TIME})?", text,
         )
         if range_year is None or full is None:
@@ -106,15 +106,16 @@ def _point(text: str, zone: str | None, *, range_year: int | None = None) -> tup
         month, day = map(int, re.findall(r"[0-9]+", full["day"]))
     try:
         day_value = date(year, month, day)
-        weekday = re.search(r"\(([월화수목금토일])\)", text)
+        weekday = re.search(r"\(\s*([월화수목금토일])\s*\)", text)
         if weekday and "월화수목금토일"[day_value.weekday()] != weekday[1]:
             return None, "unknown", "날짜와 요일 불일치"
         if full["time"] is None:
             return day_value.isoformat(), "date", None
         numbers = list(map(int, re.findall(r"[0-9]+", full["time"])))
-        if len(numbers) not in (2, 3):
-            return None, "unknown", "분 미기재 시각은 PoC 미지원"
-        hour, minute = numbers[:2]
+        if len(numbers) == 1 and not re.search(r"시\s*$", full["time"]):
+            return None, "unknown", "불완전한 시각 표현"
+        hour = numbers[0]
+        minute = numbers[1] if len(numbers) >= 2 else 0
         second = numbers[2] if len(numbers) == 3 else 0
         if "오전" in full["time"] or "오후" in full["time"]:
             if not 1 <= hour <= 12:
@@ -178,7 +179,11 @@ def extract_date_candidates(text: str, *, timezone_name: str | None = None
         tail = text[match.end():]
         unsupported = UNSUPPORTED_TAIL.match(tail)
         candidate_end = match.end()
-        if unsupported:
+        if re.match(r"[ \t]*(?:경|쯤|전후|무렵)", tail) and (
+            left_precision == "minute" or right_precision == "minute"
+        ):
+            error = "불확실한 시각 표현"
+        elif unsupported:
             candidate_end += unsupported.end()
             following_zone = UNSUPPORTED_ZONE.match(text[candidate_end:])
             if following_zone:

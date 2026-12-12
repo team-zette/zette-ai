@@ -1,6 +1,8 @@
 from collections import Counter
+from dataclasses import replace
 from difflib import SequenceMatcher
 from pathlib import Path
+from math import ceil, sqrt
 import re
 from time import perf_counter
 
@@ -10,7 +12,10 @@ from PIL import Image
 from parser.errors import OCRError, ParserError
 from parser.deadline import parse_deadline, remaining_seconds
 from parser.image_ocr import configure_tesseract, ocr_image_data
+from parser.large_image_ocr import refine_large_image
 from parser.ocr_layout import image_lines, reading_order
+from extraction.date_context import schedule_label
+from extraction.date_rules import EXPRESSION
 
 
 OCR_SCALE = 2
@@ -19,6 +24,9 @@ COVER_OCR_SCALE = 3
 MIN_IMAGE_AREA = 100
 IMAGE_DOMINANCE_RATIO = 0.45
 MAX_NATIVE_CHARS_FOR_FULL_OCR = 180
+MAX_TILED_OCR_PIXELS = 5_000_000
+TILED_REGION_OCR_SECONDS = 1.5
+TILED_REGION_OCR_PASSES = 2
 
 DUPLICATE_OVERLAP_RATIO = 0.5
 TEXT_SIMILARITY_RATIO = 0.95
@@ -179,6 +187,8 @@ def _group_lines(
     scale=OCR_SCALE,
     page=None,
     structured=False,
+    refine_lines=None,
+    link_schedule=False,
 ):
     if structured:
         # Reuse image layout in raster space before projecting to PDF points.
@@ -187,8 +197,13 @@ def _group_lines(
         # Korean word boxes can overlap or start left of a preceding token.
         # Keep the recognition order within each engine line.
         lines, cuts = image_lines(data, *image_size, preserve_word_order=True)
+        if refine_lines is not None:
+            lines = refine_lines(lines)
         blocks = []
-        for line in reading_order(lines, cuts, image_size[0]):
+        ordered = reading_order(lines, cuts, image_size[0])
+        if link_schedule:
+            ordered = _link_schedule_lines(ordered, cuts)
+        for line in ordered:
             left, top, right, bottom = line.bbox
             if flipped:
                 width, height = image_size
@@ -196,7 +211,7 @@ def _group_lines(
             bbox = pymupdf.Rect(
                 region.x0 + left / scale, region.y0 + top / scale,
                 region.x0 + right / scale, region.y0 + bottom / scale,
-            )
+            ) & region
             if page is not None and page.rotation:
                 bbox = bbox * page.derotation_matrix
             blocks.append({"text": line.text, "bbox": list(bbox), "source": "ocr"})
@@ -296,6 +311,79 @@ def _is_image_dominant(
     )
 
 
+def _is_tiled_scan(page_rect, image_regions):
+    """Detect contiguous image bands that together cover a scanned page."""
+    if len(image_regions) < 3:
+        return False
+    for axis in (0, 1):
+        cross = 1 - axis
+        extent = page_rect[axis + 2] - page_rect[axis]
+        span = page_rect[cross + 2] - page_rect[cross]
+        if extent <= 0 or span <= 0:
+            continue
+        tolerance = min(3, extent * .01)
+        bands = sorted((rect for rect in image_regions
+                        if rect[cross + 2] - rect[cross] >= .9 * span
+                        and rect[axis + 2] - rect[axis] <= .35 * extent),
+                       key=lambda rect: rect[axis])
+        if len(bands) < 3:
+            continue
+        start = end = bands[0][axis]
+        for band in bands:
+            if band[axis] > end + tolerance:
+                start = band[axis]
+            end = max(end, band[axis + 2])
+            if end - start >= .9 * extent:
+                return True
+    return False
+
+
+def _tiled_ocr_scale(page_rect):
+    scale = min(COVER_OCR_SCALE, sqrt(MAX_TILED_OCR_PIXELS / page_rect.get_area()))
+    # Pixmap dimensions round outwards at the page edges.
+    if (ceil(page_rect.width * scale) + 1) * (ceil(page_rect.height * scale) + 1) > MAX_TILED_OCR_PIXELS:
+        scale *= .99
+    return scale
+
+
+def _link_schedule_lines(lines, cuts):
+    """Keep a standalone schedule label next to its date in OCR raster space."""
+    linked = {}
+    for index, label in enumerate(lines):
+        if not schedule_label(label.text):
+            continue
+        lx, lt, _, lb = label.bbox
+        if len(label.words) > 1 and label.words[0].text in {"@", "•", "·", "*", "ㆍ"}:
+            lx = label.words[1].bbox[0]
+        below = [
+            (other_index, line) for other_index, line in enumerate(lines)
+            if -.25 * label.height <= line.bbox[1] - lb <= 1.25 * label.height
+            and line.bbox[1] >= lt + .6 * label.height
+            and abs(line.bbox[0] - lx) <= 1.15 * label.height
+            and not any(min(lx, line.bbox[0]) < cut < max(lx, line.bbox[0]) for cut in cuts)
+        ]
+        if not below:
+            continue
+        other_index, line = min(below, key=lambda item: item[1].bbox[1])
+        if EXPRESSION.fullmatch(line.text) and sum(
+            abs(other.bbox[1] - line.bbox[1]) < .4 * label.height for _, other in below
+        ) == 1:
+            linked[index] = other_index
+    targets = list(linked.values())
+    if len(set(targets)) != len(targets):
+        return lines
+    result = []
+    for index, label in enumerate(lines):
+        if index in linked:
+            date_line = lines[linked[index]]
+            a, b = label.bbox, date_line.bbox
+            bbox = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+            result.append(replace(label, text=f"{label.text} {date_line.text}", bbox=bbox, words=()))
+        elif index not in targets:
+            result.append(label)
+    return result
+
+
 def _detect_numeric_conflicts(
     native_blocks,
     ocr_blocks,
@@ -381,6 +469,7 @@ def extract_pdf_text(
         psm=3,
         scale=OCR_SCALE,
         structured=False,
+        adaptive=False,
     ):
         nonlocal tesseract_ready
 
@@ -419,15 +508,31 @@ def extract_pdf_text(
             if flipped:
                 data = flipped_data
 
-            return _group_lines(
-                data,
-                region,
-                image.size,
-                flipped,
-                scale,
-                page=page,
-                structured=structured,
-            )
+            def group(refine_lines=None):
+                return _group_lines(
+                    data, region, image.size, flipped, scale, page=page,
+                    structured=structured, refine_lines=refine_lines, link_schedule=adaptive,
+                )
+
+            if adaptive:
+                available = remaining_seconds(deadline, return_margin_sec=return_margin_sec)
+                budget = TILED_REGION_OCR_SECONDS if available is None else min(
+                    TILED_REGION_OCR_SECONDS, available - 1,
+                )
+                if budget > 0:
+                    def refine(lines, raster):
+                        refined, _ = refine_large_image(
+                            raster, lines, ocr_image_data, perf_counter() + budget,
+                            max_pixels=MAX_TILED_OCR_PIXELS,
+                            max_passes=TILED_REGION_OCR_PASSES, uncertain_only=True,
+                        )
+                        return refined
+
+                    if flipped:
+                        with image.rotate(180) as raster:
+                            return group(lambda lines: refine(lines, raster))
+                    return group(lambda lines: refine(lines, image))
+            return group()
         except OCRError as exc:
             raise OCRError(
                 f"{page.number + 1}페이지: {exc}",
@@ -516,9 +621,13 @@ def extract_pdf_text(
                     native_blocks,
                 )
 
-                whole_scan = not has_native_text and (image_dominant or not image_regions)
+                tiled_scan = not has_native_text and not image_dominant and _is_tiled_scan(page.rect, image_regions)
+                whole_scan = not has_native_text and (image_dominant or not image_regions or tiled_scan)
                 if whole_scan:
-                    blocks.extend(run_ocr(page, page.rect, page_state, structured=True))
+                    scale = _tiled_ocr_scale(page.rect) if tiled_scan else OCR_SCALE
+                    blocks.extend(run_ocr(
+                        page, page.rect, page_state, scale=scale, structured=True, adaptive=tiled_scan,
+                    ))
 
                 elif image_dominant:
                     # 표지처럼 이미지가 중심인 페이지:
@@ -593,6 +702,7 @@ def extract_pdf_text(
 
                 page_result = {
                     "page": page_number,
+                    "display_orientation_verified": page.rotation == 0,
                     "coordinate_system": {
                         "width": page.cropbox.width,
                         "height": page.cropbox.height,

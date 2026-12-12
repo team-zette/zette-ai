@@ -151,11 +151,18 @@ def _validate_decision_semantics(
                 "not_found 결과가 필요함"
             )
     elif code == MergeDecisionCode.NORMALIZATION_UNRESOLVED.value:
-        unresolved = item_status == "insufficient_evidence" or date_type == "ambiguous"
+        unresolved_action_due_date = (
+            record.get("field_name") == "required_actions"
+            and item_status == "present"
+            and isinstance(normalized, dict) and normalized.get("due_date") is None
+            and item.get("review_required") is True
+            and {"evidence_insufficient", "normalization_uncertain"}.issubset(item.get("review_reasons", []))
+        )
+        unresolved = item_status == "insufficient_evidence" or date_type == "ambiguous" or unresolved_action_due_date
         if not unresolved:
             errors.append(
                 f"merge_records: {label} NORMALIZATION_UNRESOLVED는 "
-                "근거 부족 또는 ambiguous 결과가 필요함"
+                "근거 부족, ambiguous 또는 검토가 필요한 실행사항 기한 미확정 결과가 필요함"
             )
     elif code in {
         MergeDecisionCode.GEMINI_CONTEXT_SELECTION.value,
