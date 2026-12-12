@@ -14,6 +14,8 @@ from ai.extraction_validator import validate_cross_field_consistency, validate_g
 from ai.schedule_context import obligation_key, referenced_paragraphs
 from ai.text_utils import contains_text, resolve_evidence_quote
 from extraction.merge_policy import DateCandidatePolicy, MergeDecisionCode
+from extraction.date_context import labeled_date
+from extraction.date_rules import EXPRESSION
 
 
 DATE_FIELDS = {"periods", "final_deadlines"}
@@ -876,6 +878,103 @@ def _complete_explicit_application_steps(prepared: dict, document_input: dict) -
         })
 
 
+def _prepare_labeled_schedules(intermediate, document_input, *, removed_deadline_sources=None):
+    """Repair only field assignments supported by a unique quote and explicit label."""
+    if not isinstance(intermediate, dict) or not isinstance(document_input, dict):
+        return intermediate
+    fields = intermediate.get("fields")
+    paragraphs = document_input.get("paragraphs")
+    candidates = document_input.get("date_candidates", [])
+    if (not isinstance(fields, dict) or not isinstance(paragraphs, list)
+            or any(not isinstance(p, dict) or not isinstance(p.get("text"), str) for p in paragraphs)
+            or not isinstance(candidates, list)
+            or any(not isinstance(fields.get(field), list) for field in DATE_FIELD_ORDER)):
+        return intermediate
+    prepared = deepcopy(intermediate)
+    periods = prepared["fields"]["periods"]
+    deadlines = prepared["fields"]["final_deadlines"]
+    for item in deadlines[:]:
+        grounded = _labeled_schedule(item, paragraphs)
+        if grounded is None:
+            continue
+        index, quote, kind, is_range = grounded
+        if kind == "event" or (kind == "activity" and not is_range):
+            deadlines.remove(item)
+            if removed_deadline_sources is not None:
+                removed_deadline_sources.add(index)
+        elif is_range:
+            matching = _candidates_at(candidates, paragraphs, index, quote)
+            value = item.get("normalized_value")
+            if kind == "application" and isinstance(value, dict) and len(matching) == 1 and any(
+                isinstance(candidate.get("normalized_value"), dict)
+                and candidate["normalized_value"].get("date_type") == "date_range"
+                and not candidate.get("review_required")
+                and _date_values_compatible(value, range_end_value(candidate["normalized_value"]),
+                                            allow_deadline_boundary=True)
+                for candidate in matching
+            ):
+                continue
+            if value is None or kind == "activity" or (
+                isinstance(value, dict) and value.get("date_type") == "date_range"
+            ):
+                deadlines.remove(item)
+                if removed_deadline_sources is not None:
+                    removed_deadline_sources.add(index)
+                if kind == "activity" and isinstance(value, dict) and value.get("date_type") != "date_range":
+                    item.update(item_status="insufficient_evidence", normalized_value=None)
+                    _add_review(item, ["evidence_insufficient", "normalization_uncertain"],
+                                "활동 범위의 한 날짜를 신청 마감일로 볼 수 없습니다.")
+                periods.append(item)
+    retained = []
+    for item in periods[:]:
+        grounded = _labeled_schedule(item, paragraphs)
+        if grounded is None:
+            retained.append(item)
+            continue
+        index, quote, kind, is_range = grounded
+        if kind == "event" or not is_range:
+            retained.append(item)
+            continue
+        matching = _candidates_at(candidates, paragraphs, index, quote)
+        if len(matching) != 1 or matching[0].get("review_required"):
+            retained.append(item)
+            continue
+        value = matching[0].get("normalized_value")
+        if not isinstance(value, dict) or value.get("date_type") != "date_range":
+            retained.append(item)
+            continue
+        if item.get("item_status") == "insufficient_evidence" and item.get("normalized_value") is None:
+            reasons = item.get("review_reasons")
+            if isinstance(reasons, list) and set(reasons) <= {"evidence_insufficient", "normalization_uncertain"}:
+                item.update(item_status="present", normalized_value=deepcopy(value),
+                            review_reasons=[], review_note=None)
+        # Deduplicate only identical readings of the same verified occurrence.
+        if item.get("normalized_value") != value or item.get("review_reasons") or item not in retained:
+            retained.append(item)
+    periods[:] = retained
+    return prepared
+
+
+def _labeled_schedule(item, paragraphs):
+    if not isinstance(item, dict) or item.get("item_status") not in {"present", "insufficient_evidence"}:
+        return None
+    index = item.get("paragraph_index")
+    quote = item.get("evidence_quote")
+    if type(index) is not int or not 0 <= index < len(paragraphs) or not isinstance(quote, str):
+        return None
+    resolved = resolve_evidence_quote(paragraphs, index, quote)
+    if resolved.quote is None or not contains_text(resolved.quote, item.get("source_value")):
+        return None
+    text = paragraphs[resolved.paragraph_index]["text"]
+    kind, is_range = labeled_date(text)
+    if kind is None:
+        return None
+    span = next(EXPRESSION.finditer(text))
+    if not contains_text(resolved.quote, span[0]):
+        return None
+    return resolved.paragraph_index, resolved.quote, kind, is_range
+
+
 def merge_extraction(
     intermediate: dict[str, Any],
     document_input: dict[str, Any],
@@ -890,8 +989,19 @@ def merge_extraction(
     경우에도 review-first 결합과 후보 근거 선택은 수행하고 최종 스키마·원문·
     교차 필드 검증만 호출자에게 위임한다.
     """
-    prepared = _prepare_review_first(intermediate, document_input)
+    removed_deadline_sources: set[int] = set()
+    prepared = _prepare_review_first(
+        _prepare_labeled_schedules(intermediate, document_input, removed_deadline_sources=removed_deadline_sources),
+        document_input,
+    )
     _complete_explicit_application_steps(prepared, document_input)
+    fields = prepared.get("fields")
+    deadlines = fields.get("final_deadlines") if isinstance(fields, dict) else None
+    if isinstance(deadlines, list):
+        # Collapse exact copies before final IDs and references are allocated.
+        fields["final_deadlines"] = [
+            item for i, item in enumerate(deadlines) if item not in deadlines[:i]
+        ]
 
     source_trace: dict[str, int] = {}
 
@@ -901,6 +1011,7 @@ def merge_extraction(
         date_candidate_policy=DateCandidatePolicy.REVIEW_FIRST,
         source_trace=source_trace,
         evidence_trace=evidence_trace,
+        removed_deadline_sources=frozenset(removed_deadline_sources),
     )
     if validate_result:
         # 순환 import를 피하면서 기존 Gemini 성공 경로와 동일한 스키마·lint를 재사용한다.

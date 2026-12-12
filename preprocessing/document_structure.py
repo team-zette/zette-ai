@@ -143,6 +143,8 @@ def build_common_document(parsed: dict) -> dict:
                            "kind": "page" if file_type == "pdf" else "image",
                            "page": page, "width": coords["width"],
                            "height": coords["height"], "unit": coords["unit"]}
+                if part.get("display_orientation_verified") is True:
+                    surface["display_orientation_verified"] = True
                 output["surfaces"].append(surface)
             prefix = f"pages[{index}]" if file_type == "pdf" else "result"
             blocks = part.get("blocks", [])

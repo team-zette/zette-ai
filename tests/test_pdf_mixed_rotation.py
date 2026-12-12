@@ -53,6 +53,67 @@ def _mock_ocr_with_full_image_box(monkeypatch):
     monkeypatch.setattr(pdf_parser, "ocr_image_data", fake_ocr)
 
 
+@pytest.mark.parametrize("rotation", [0, 90])
+@pytest.mark.parametrize("refined", [False, True])
+def test_tiled_scan_runs_page_ocr_and_maps_to_unrotated_page(tmp_path, monkeypatch, rotation, refined):
+    image_path = tmp_path / "band.png"
+    with Image.new("RGB", (200, 40), "white") as image:
+        ImageDraw.Draw(image).rectangle((10, 10, 190, 30), fill="black")
+        image.save(image_path)
+    path = tmp_path / "bands.pdf"
+    with pymupdf.open() as document:
+        page = document.new_page(width=200, height=200)
+        for y in range(0, 200, 40):
+            page.insert_image(pymupdf.Rect(0, y, 200, y + 40), filename=str(image_path))
+        page.set_rotation(rotation)
+        document.save(path)
+    _mock_ocr_with_full_image_box(monkeypatch)
+    fake_ocr = pdf_parser.ocr_image_data
+    rasters = []
+
+    def count_ocr(image, psm=3):
+        rasters.append(image.size)
+        return fake_ocr(image, psm)
+
+    monkeypatch.setattr(pdf_parser, "ocr_image_data", count_ocr)
+    if refined:
+        from dataclasses import replace
+
+        def refine(raster, lines, ocr, deadline, *, max_pixels, max_passes, uncertain_only):
+            assert raster.size == (600, 600)
+            assert uncertain_only and max_passes == 2 and max_pixels >= 360_000
+            assert ocr is count_ocr
+            return [replace(lines[0], text="REFINED", bbox=(60, 90, 180, 120))], 0
+
+        monkeypatch.setattr(pdf_parser, "refine_large_image", refine)
+    result, = pdf_parser.extract_pdf_text(str(path))
+    assert rasters == [(600, 600)] * 2
+    if refined:
+        expected = [20, 30, 60, 40] if rotation == 0 else [30, 140, 40, 180]
+        assert result["blocks"] == [{"text": "REFINED", "bbox": expected, "source": "ocr"}]
+    else:
+        assert result["blocks"] == [{"text": "OCRMARK", "bbox": [0, 0, 200, 200], "source": "ocr"}]
+    assert result["display_orientation_verified"] is (rotation == 0)
+
+
+def test_disconnected_banners_do_not_trigger_page_ocr():
+    rect = pymupdf.Rect(0, 0, 200, 200)
+    regions = [pymupdf.Rect(0, y, 200, y + 15) for y in (0, 50, 100, 150)]
+    assert not pdf_parser._is_tiled_scan(rect, regions)
+
+
+def test_timeline_label_only_links_an_aligned_date():
+    from parser.ocr_layout import Line
+
+    label = Line("지원 접수", (20, 20, 90, 40), 90, (1, 1))
+    other_column = Line("1 월 2 일", (220, 41, 300, 61), 90, (2, 1))
+    date = Line("12 월 1 일 ~ 12 월 15 일", (20, 45, 170, 65), 90, (1, 2))
+    joined, untouched = pdf_parser._link_schedule_lines([label, other_column, date], [190])
+    assert joined.text == f"{label.text} {date.text}"
+    assert joined.bbox == (20, 20, 170, 65)
+    assert untouched == other_column
+
+
 @pytest.mark.parametrize("angle", [0, 90, 180, 270])
 def test_mixed_rotated_pdf_native_and_ocr_use_same_unrotated_coordinates(
     mixed_pdf_factory, monkeypatch, angle
@@ -64,6 +125,7 @@ def test_mixed_rotated_pdf_native_and_ocr_use_same_unrotated_coordinates(
     pages = pdf_parser.extract_pdf_text(str(pdf_path))
     assert len(pages) == 1
     result = pages[0]
+    assert result["display_orientation_verified"] is (angle == 0)
     assert "NATIVE LABEL" in result["text"]
     assert "OCRMARK" in result["text"]
     assert result["ocr_attempted"] is True

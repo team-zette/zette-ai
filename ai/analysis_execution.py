@@ -47,6 +47,7 @@ from extraction import (
     collect_verified_review_sources,
     map_input_failure,
 )
+from extraction.input_adapter import add_display_location_hints
 from parser.deadline import parse_deadline, remaining_seconds
 from parser.errors import ParserTimeoutError
 from parser.document_parser import parse_document
@@ -102,12 +103,15 @@ def _log_output_validation_failure(
                 else "schema" if exc.reason == "SCHEMA_MISMATCH"
                 else "semantic_lint" if exc.reason == "LINT_FAILED"
                 else "json_parsing" if exc.reason == "INVALID_JSON"
+                else "cross_field_consistency" if exc.reason == "CROSS_FIELD_INCONSISTENT"
                 else "output_validation"
             ),
             "error_code": exc.code,
             "reason": exc.reason,
             "recovery_outcome": outcome,
             **diagnostic,
+            **({"cross_field_issues": [asdict(issue) for issue in exc.cross_field_issues]}
+               if exc.cross_field_issues else {}),
             **(metadata or {}),
         }, separators=(",", ":")),
     )
@@ -465,6 +469,14 @@ def execute_document_analysis(
         current_stage = "output_validation"
         stage_start = perf_counter()
         signals = missing_field_signals(fields, adapted.document_input)
+        if parsed.get("file_type") == "image" and parsed.get("result", {}).get("ocr_low_quality") is True:
+            logging.getLogger(__name__).warning("ai_ocr_coverage_uncertain %s", json.dumps({
+                "analysis_job_id": _log_identifier(request_context.get("analysis_job_id")),
+                "attempt_id": _log_identifier(request_context.get("attempt_id")),
+                "ai_execution_id": execution_id,
+                "reason": "OCR_LOW_QUALITY",
+                "unconfirmed_fields": [field for field in FIELDS if is_not_found(fields, field)],
+            }, separators=(",", ":")))
         if signals:
             logging.getLogger(__name__).warning("ai_extraction_omission_suspected %s", json.dumps({
                 "analysis_job_id": _log_identifier(request_context.get("analysis_job_id")),
@@ -485,13 +497,19 @@ def execute_document_analysis(
             stages=output_stages,
             inference_metadata=inference_metadata,
         )
+        review_sources = (
+            collect_verified_review_sources({"fields": fields}, adapted)
+            if current_contract_enabled else {}
+        )
+        add_display_location_hints(adapted, (item for items in fields.values() for item in items))
+        add_display_location_hints(adapted, (source for sources in review_sources.values() for source in sources))
         if current_contract_enabled:
             envelope = build_success_envelope(
                 request_context=request_context,
                 file_metadata=file_metadata,
                 fields=fields,
                 document_input=adapted.document_input,
-                review_sources=collect_verified_review_sources({"fields": fields}, adapted),
+                review_sources=review_sources,
                 execution_metadata=execution_metadata,
             )
         elif deployed_contract_enabled:

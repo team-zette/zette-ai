@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from ai.document_obligation import contradicts_required
-from ai.extraction_errors import ExtractionInputError, OutputValidationError
+from ai.extraction_errors import CrossFieldDiagnostic, ExtractionInputError, OutputValidationError
 from ai.schedule_context import (
     classify_conflict_dates,
     input_paragraph_index,
@@ -730,16 +730,29 @@ def validate_cross_field_consistency(result: dict) -> None:
     documents = fields.get("required_documents", [])
     actions = fields.get("required_actions", [])
     errors: list[str] = []
+    issues: list[CrossFieldDiagnostic] = []
+
+    def safe_id(value):
+        if isinstance(value, str) and re.fullmatch(r"(?:EL|PER|DL|DOC|MET|ACT)-[0-9]{3,8}", value):
+            return value
+        return None
+
+    def report(rule, message, item_id, related=()):
+        errors.append(message)
+        if len(issues) < 20:
+            issues.append(CrossFieldDiagnostic(
+                rule, safe_id(item_id), tuple(safe for value in related if (safe := safe_id(value)))[:10],
+            ))
 
     all_ids: set[str] = set()
     for field_name, items in fields.items():
         for number, item in enumerate(items):
             item_id = _item_id(item, field_name, number)
             if not isinstance(item_id, str):
-                errors.append(f"{field_name}[{number}]: item_id는 문자열이어야 합니다.")
+                report("INVALID_ITEM_ID", f"{field_name}[{number}]: item_id는 문자열이어야 합니다.", None)
                 continue
             if item_id in all_ids:
-                errors.append(f"중복된 item_id 발견: {item_id}")
+                report("DUPLICATE_ITEM_ID", f"중복된 item_id 발견: {item_id}", item_id)
             all_ids.add(item_id)
 
     deadline_ids = {
@@ -767,12 +780,14 @@ def validate_cross_field_consistency(result: dict) -> None:
         if dependencies is None:
             dependencies = []
         if not isinstance(dependencies, list):
-            errors.append(f"{action_id}: dependency_item_ids는 배열이어야 합니다.")
+            report("INVALID_DEPENDENCY_LIST", f"{action_id}: dependency_item_ids는 배열이어야 합니다.", action_id)
             continue
         for dependency_id in dependencies:
             if not isinstance(dependency_id, str) or dependency_id not in allowed_ids:
-                errors.append(
-                    f"{action_id}: 존재하지 않거나 참조할 수 없는 ID {dependency_id!r}"
+                report(
+                    "INVALID_DEPENDENCY_REFERENCE",
+                    f"{action_id}: 존재하지 않거나 참조할 수 없는 ID {dependency_id!r}",
+                    action_id, (dependency_id,),
                 )
 
         due_date = normalized.get("due_date")
@@ -788,9 +803,11 @@ def validate_cross_field_consistency(result: dict) -> None:
                 deadline.get("normalized_value") for deadline in linked
             )
             if unresolved and not action.get("review_required"):
-                errors.append(
+                report(
+                    "UNRESOLVED_DEADLINE_WITHOUT_REVIEW",
                     f"{action_id}: 연결된 마감이 확정되지 않았는데 "
-                    "검토 대상으로 표시되지 않았습니다."
+                    "검토 대상으로 표시되지 않았습니다.",
+                    action_id, (deadline["item_id"] for deadline in linked),
                 )
 
         if due_date is not None:
@@ -802,9 +819,11 @@ def validate_cross_field_consistency(result: dict) -> None:
             ]
 
             if not linked_deadlines:
-                errors.append(
+                report(
+                    "DUE_DATE_WITHOUT_DEADLINE",
                     f"{action_id}: due_date가 존재하지만 "
-                    "dependency_item_ids에 연결된 마감일이 없습니다."
+                    "dependency_item_ids에 연결된 마감일이 없습니다.",
+                    action_id, dependencies,
                 )
             elif isinstance(due_date, dict):
                 # 실제로 연결된 마감일의 날짜와 비교한다.
@@ -862,14 +881,18 @@ def validate_cross_field_consistency(result: dict) -> None:
                     return True
 
                 if not any(date_matches(d) for d in linked_deadlines):
-                    errors.append(
+                    report(
+                        "DUE_DATE_DEADLINE_MISMATCH",
                         f"{action_id}: due_date가 연결된 "
-                        "final_deadlines의 날짜와 일치하지 않습니다."
+                        "final_deadlines의 날짜와 일치하지 않습니다.",
+                        action_id, (deadline["item_id"] for deadline in linked_deadlines),
                     )
 
-    _raise_if_errors(
-        "필드 간 일관성 검증 실패:", errors, "CROSS_FIELD_INCONSISTENT"
-    )
+    if errors:
+        raise OutputValidationError(
+            "필드 간 일관성 검증 실패:\n" + "\n".join(f"- {error}" for error in errors),
+            reason="CROSS_FIELD_INCONSISTENT", cross_field_issues=tuple(issues),
+        )
 
 
 def find_possible_omissions(result: dict) -> list[str]:

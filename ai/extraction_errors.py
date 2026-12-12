@@ -24,6 +24,13 @@ class EvidenceDiagnostic:
     json_error_offset: int | None = None
 
 
+@dataclass(frozen=True)
+class CrossFieldDiagnostic:
+    rule: str
+    item_id: str | None
+    related_item_ids: tuple[str, ...] = ()
+
+
 class ExtractionError(Exception):
     code = "INTERNAL_ERROR"
     retryable = False
@@ -79,6 +86,8 @@ class OutputValidationError(ExtractionError, ValueError):
     code = "OUTPUT_VALIDATION_FAILED"
 
     def __init__(self, message: str, *, reason: str | None = None,
-                 retryable: bool | None = None, diagnostic: EvidenceDiagnostic | None = None):
+                 retryable: bool | None = None, diagnostic: EvidenceDiagnostic | None = None,
+                 cross_field_issues: tuple[CrossFieldDiagnostic, ...] = ()):
         super().__init__(message, reason=reason, retryable=retryable)
         self.diagnostic = diagnostic
+        self.cross_field_issues = cross_field_issues

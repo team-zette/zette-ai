@@ -18,6 +18,11 @@ BROKEN_DATE = re.compile(r"(?:\d{1,4}[./-]){2}\d{1,2}")
 CONDITION = re.compile(r"평점|학점|분위|구간")
 COMPARISON = re.compile(r"이상|이하|이내|초과|미만|[≥≤<>]=?")
 NUMBERS = re.compile(r"\d+(?:\.\d+)?")
+SCALE_QUALIFIER = re.compile(r"\d+(?:\.\d+)?\s*만\s*점")
+NOISY_TAIL = re.compile(r"(?:하며|하고|이며|또는|및)\s+((?!(?:kg|cm|mm|ml)\b)[a-z]{2,3})\s*(?:$|\n)")
+TITLE_CUE = re.compile(r"공\s*고|모\s*집|선\s*발|채\s*용|안\s*내")
+TITLE_NOISE = re.compile(r"^\s*[!|?\[\]{}]+")
+QUALIFIER_START = re.compile(r"^\s*[(（{\[]")
 
 
 class Region(NamedTuple):
@@ -133,6 +138,29 @@ def select_regions(image, lines):
             header = _colored_header(image, line, column_left)
             if header:
                 regions.append(Region(-1, "header", header))
+    for index, line in enumerate(lines):
+        if (line.bbox[1] < .25 * image.height and line.height >= .04 * image.height
+                and TITLE_CUE.search(line.text) and TITLE_NOISE.search(line.text)):
+            x0, y0, x1, y1 = line.bbox
+            h = line.height
+            earlier = [other.bbox[3] for other in lines if other.bbox[1] < y0
+                       and other.text.strip().isdigit() and other.bbox[3] < y0 + h // 3]
+            top = max([y0] + [bottom + h // 20 for bottom in earlier])
+            regions.append(Region(index, "title", _clip((x0 - h // 2, top, x1 + h // 8, y1), image)))
+            break
+    for index, line in enumerate(lines):
+        if not NOISY_TAIL.search(line.text) or NUMBERS.search(line.text):
+            continue
+        x0, y0, x1, y1 = line.bbox
+        h = line.height
+        neighbors = [other for other in lines if y0 < other.bbox[1] < y1
+                     and abs(other.bbox[0] - x0) <= h // 2]
+        if neighbors:
+            right = max(other.bbox[2] for other in neighbors)
+            bottom = max(other.bbox[3] for other in neighbors)
+            regions.append(Region(index, "prose", _clip((x0 - h // 3, y0 - h // 20,
+                                                        max(x1, right) + h // 4, bottom + h // 20), image)))
+            break
     return [region for region in regions if
             0 < (region.box[2] - region.box[0]) * (region.box[3] - region.box[1])
             <= .15 * image.width * image.height]
@@ -144,7 +172,7 @@ def read_region(image, region, ocr, timeout):
     # Expand small print only. The twofold scale is inverted before locations
     # enter the parser, so the public coordinate system remains original_image.
     with ImageOps.grayscale(image.crop(region.box)) as gray:
-        scale = 2 if region.kind == "condition" and image.width <= 1000 else 1
+        scale = 2 if region.kind == "title" or (region.kind == "condition" and image.width <= 1000) else 1
         if region.kind in {"label", "header"} or (region.kind == "condition" and scale == 1):
             gray = gray.point(lambda value: 0 if value < 110 else 255)
         elif scale == 2:
@@ -154,7 +182,8 @@ def read_region(image, region, ocr, timeout):
             remaining = timeout - (perf_counter() - started)
             if remaining <= 0:
                 raise ParserTimeoutError("영역 OCR 제한 시간이 초과되었습니다.")
-            raw = ocr(raster, psm=11 if region.kind == "condition" else 7, timeout_sec=remaining)
+            psm = {"condition": 11, "prose": 6}.get(region.kind, 7)
+            raw = ocr(raster, psm=psm, timeout_sec=remaining)
             lines, _ = image_lines(raw, *raster.size)
     translated = []
     for line in lines:
@@ -181,6 +210,16 @@ def choose_region_line(original, alternatives, kind):
             matching.append(line)
     if not matching:
         return original, None
+    if kind == "prose":
+        noise = NOISY_TAIL.search(original.text)
+        anchor = "".join(original.text[:noise.start(1)].split()) if noise else ""
+        supported = [
+            line for line in matching
+            if anchor and anchor in "".join(line.text.split())
+            and not NOISY_TAIL.search(line.text) and not NUMBERS.search(line.text)
+            and line.confidence >= original.confidence
+        ]
+        return (replace(supported[0], group=original.group), None) if len(supported) == 1 else (original, None)
     if kind == "condition":
         new = max(matching, key=lambda line: (
             bool(COMPARISON.search("".join(line.text.split())) and NUMBERS.search(line.text)), line.confidence,
@@ -188,6 +227,12 @@ def choose_region_line(original, alternatives, kind):
     else:
         new = max(matching, key=lambda line: line.confidence)
     before, after = ("".join(line.text.split()) for line in (original, new))
+    if kind == "title":
+        anchor = TITLE_NOISE.sub("", before)
+        if (TITLE_CUE.search(after) and not TITLE_NOISE.search(after)
+                and anchor in after and NUMBERS.findall(before) == NUMBERS.findall(after)):
+            return replace(new, group=original.group), None
+        return original, None
     if kind == "label":
         return (replace(new, group=original.group), None) if (
             new.confidence >= original.confidence + 10 and re.fullmatch(r"[가-힣]{2,}", after)
@@ -218,3 +263,30 @@ def choose_region_line(original, alternatives, kind):
     if new_numbers and (new_op and not old_op or new.confidence >= original.confidence + 10):
         return replace(new, group=original.group), None
     return original, None
+
+
+def condition_continuation(main, alternatives, existing=()):
+    """Keep a locally aligned, parenthesized score-scale qualifier with its threshold."""
+    if not (CONDITION.search("".join(main.text.split())) and COMPARISON.search(main.text)):
+        return None
+    if SCALE_QUALIFIER.search(main.text):
+        return None
+    left, top, right, bottom = main.bbox
+    candidates = []
+    for line in alternatives:
+        x0, y0, x1, y1 = line.bbox
+        if (line.confidence >= 78 and top < y0 and bottom - main.height / 3 <= y0 <= bottom + main.height
+                and y1 > bottom and abs(x0 - left) <= 2 * main.height and x1 <= right + main.height
+                and _intersection(main, line)[0] >= .7 * (x1 - x0)
+                and QUALIFIER_START.match(line.text) and SCALE_QUALIFIER.search(line.text)
+                and re.search(r"[)）}]", line.text) and not COMPARISON.search(line.text)):
+            candidates.append(line)
+    if len(candidates) != 1:
+        return None
+    line = candidates[0]
+    if any(SCALE_QUALIFIER.search(other.text) and all(_intersection(line, other))
+           for other in existing):
+        return None
+    box = (min(left, line.bbox[0]), top, max(right, line.bbox[2]), line.bbox[3])
+    return replace(main, text=f"{main.text}\n{line.text}", bbox=box,
+                   confidence=min(main.confidence, line.confidence), words=())
