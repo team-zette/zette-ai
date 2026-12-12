@@ -7,8 +7,8 @@ import json
 from types import SimpleNamespace
 from pathlib import Path
 
-from jsonschema import Draft202012Validator
 import pytest
+from jsonschema import Draft202012Validator
 
 from extraction import (
     ExtractionInputConfig,
@@ -22,16 +22,18 @@ from extraction import (
 )
 from extraction import input_adapter
 from ai.extraction_normalizer import FIELDS, normalize_extraction
-from ai.extraction_errors import OutputValidationError
+from ai.extraction_errors import (
+    ExtractionConfigError,
+    ExtractionInputError,
+    OutputValidationError,
+)
 from ai.gemini_extractor import _process_response
-from ai.extraction_errors import ExtractionInputError
 from ai.gemini_input import serialize_gemini_input
 from ai.extraction_validator import validate_date_candidates, validate_grounding
 from ai.result_contract import build_review_evidence, validate_analysis_result_semantics
 from ai.schedule_context import grounded_date_sources
 from ai import gemini_extractor
 from preprocessing import build_common_document
-
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -924,6 +926,31 @@ def test_normalizer_input_index_and_original_quote_restoration_roundtrip():
         )
     assert detached_input.value.reason == "SOURCE_RESTORATION_REQUIRED"
 
+@pytest.mark.parametrize("mode", [None, "invalid"])
+def test_legacy_gemini_input_ignores_invalid_mode(monkeypatch, mode):
+    monkeypatch.setenv("ZETTE_GEMINI_INPUT_MODE", "invalid")
+    document = {"text": "기존 입력 경로 테스트"}
+
+    result = serialize_gemini_input(
+        document, adapted=False, mode=mode,
+    )
+
+    assert result == json.dumps(document, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("mode", [None, "invalid"])
+def test_adapted_gemini_input_rejects_invalid_mode(monkeypatch, mode):
+    monkeypatch.setenv("ZETTE_GEMINI_INPUT_MODE", "invalid")
+    adapted = adapt_extraction_input(
+        hwp_document("첫 번째 문단", "접수 마감 2027년 3월 1일"),
+        document_id="invalid-mode", config=on_config(),
+    )
+
+    with pytest.raises(ExtractionConfigError) as error:
+        serialize_gemini_input(
+            adapted.document_input, adapted=True, mode=mode,
+        )
+    assert error.value.reason == "INVALID_INPUT_MODE"
 
 def test_compact_gemini_input_preserves_text_candidates_and_coverage():
     adapted = adapt_extraction_input(

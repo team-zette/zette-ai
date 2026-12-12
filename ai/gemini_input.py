@@ -52,11 +52,12 @@ def _compact_paragraph(paragraph):
 
 def serialize_gemini_input(document_input, *, adapted, mode=None):
     """Keep all ordered text and references; store detailed locations only on the server."""
+    if not adapted:
+        return json.dumps(document_input, ensure_ascii=False)
+
     mode = os.getenv(INPUT_MODE_ENV, "compact") if mode is None else mode
     if mode not in {"compact", "full"}:
         raise ExtractionConfigError("Gemini 입력 모드가 올바르지 않습니다.", reason="INVALID_INPUT_MODE")
-    if not adapted:
-        return json.dumps(document_input, ensure_ascii=False)
 
     paragraphs = document_input["paragraphs"]
     candidates = document_input["date_candidates"]
