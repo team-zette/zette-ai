@@ -95,7 +95,7 @@
     "date_item": {
       "allOf": [
         {"$ref": "#/$defs/base_item"},
-        {"type": "object", "required": ["normalized_value"], "properties": {"normalized_value": {"anyOf": [{"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/date_normalized"}, {"type": "null"}]}}},
+        {"type": "object", "required": ["normalized_value"], "properties": {"normalized_value": {"anyOf": [{"$ref": "https://example.local/schemas/support-document-answer-key-1.0.0.json#/$defs/date_normalized"}, {"type": "null"}]}, "title": {"type": "string", "minLength": 1}}},
         {"$ref": "#/$defs/normalized_status_policy"},
         {"if": {"properties": {"normalized_value": {"type": "object", "required": ["date_type"], "properties": {"date_type": {"enum": ["ambiguous", "conflict", "time_unspecified"]}}}}, "required": ["normalized_value"]}, "then": {"properties": {"review_required": {"const": true}}}}
       ],

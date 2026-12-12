@@ -13,6 +13,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import unicodedata
 
 from ai.extraction_normalizer import DEFAULTS, FIELDS
+from ai.schedule_title import schedule_title
 from evaluation.extraction_metrics import _signature, _valid_response, POLICY_VERSION
 
 
@@ -66,14 +67,18 @@ def rule_candidates_response(candidates: Sequence[dict], paragraphs: Sequence[di
         uncertain = normalized.get("date_type") in {"ambiguous", "conflict", "time_unspecified"}
         if uncertain and not reasons:
             reasons.append("normalization_uncertain")
-        fields[field].append({
+        item = {
             "item_id": f"{prefix}-{len(fields[field]) + 1:03d}",
             "item_status": "present", "source_value": text,
             "normalized_value": normalized, "evidence_quote": text,
             "source_location": deepcopy(candidate["source_location"]),
             "review_required": bool(reasons) or candidate.get("review_required", False),
             "review_reasons": reasons, "review_note": candidate.get("review_note"),
-        })
+        }
+        title = schedule_title(field, item, context)
+        if title is not None:
+            item["title"] = title
+        fields[field].append(item)
     return {"schema_version": "1.1.0", "fields": fields}
 
 
