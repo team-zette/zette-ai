@@ -241,6 +241,12 @@ PyMuPDF의 SWIG 확장이 Python 3.12에서 `DeprecationWarning`을 낼 수 있�
 - `application_methods`
 - `required_actions`
 
+`periods`와 `final_deadlines`의 각 항목에는 선택적인 문자열 `title`을 전달한다.
+이 값은 원문에서 확인된 일정의 목적을 나타내며 문서 전체의 `document_title`과
+구별한다. 날짜만 있거나 목적을 확인할 수 없으면 생략한다. 백엔드는 title이 없는
+기존 분석 결과도 수용하고, 프론트엔드는 제목이 없을 때 기존 일정 정보를 표시한다.
+title은 날짜·근거·상태 검증 정책이나 기존 정확도 평가 항목을 바꾸지 않는다.
+
 AI 모듈은 요청받은 `analysis_job_id`와 `attempt_id`를 결과에 그대로 포함해야 한다.
 
 관련 원문은 있으나 확정할 근거가 부족한 경우에는 `insufficient_evidence`와 `review_required=true`로 성공 결과에 포함한다. 원문에 없는 인용이나 값을 생성한 경우는 기존 계약대로 `OUTPUT_VALIDATION_FAILED`로 구분한다.

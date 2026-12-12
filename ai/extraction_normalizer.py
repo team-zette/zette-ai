@@ -28,6 +28,7 @@ from ai.schedule_context import (
 )
 from ai.text_utils import contains_text, locate_text, resolve_evidence_quote
 from ai.date_value_utils import canonical_iso, iso_equal, range_end_value
+from ai.schedule_title import schedule_title
 from extraction.merge_policy import DateCandidatePolicy
 
 
@@ -2266,5 +2267,19 @@ def normalize_extraction(
         date_candidates=document_input.get("date_candidates", []),
     )
     _resolve_action_deadlines(output, paragraphs, source_trace, document_input.get("date_candidates", []))
+
+    for field in ("periods", "final_deadlines"):
+        for item in output["fields"][field]:
+            index = (source_trace or {}).get(item["item_id"])
+            if index is None:
+                index = _paragraph_of(item, paragraphs)
+            paragraph_text = (
+                paragraphs[index]["text"]
+                if type(index) is int and 0 <= index < len(paragraphs)
+                else None
+            )
+            title = schedule_title(field, item, paragraph_text)
+            if title is not None:
+                item["title"] = title
 
     return output

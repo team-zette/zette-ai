@@ -22,6 +22,7 @@ from ai.schedule_context import (
 )
 from ai.text_utils import contains_text
 from ai.date_value_utils import canonical_iso, iso_equal, range_end_value
+from ai.schedule_title import schedule_title
 from extraction.merge_policy import DateCandidatePolicy
 
 MIN_QUOTE_LENGTH = 2
@@ -165,6 +166,8 @@ def _source_evidence_errors(
             if item.get("item_status") in {
                 "not_found", "not_applicable", "unverified",
             }:
+                if field in DATE_FIELDS and "title" in item:
+                    errors.append(f"{item_id}: 근거 없는 일정 제목입니다.")
                 continue
 
             quote = item.get("evidence_quote")
@@ -202,6 +205,10 @@ def _source_evidence_errors(
 
             if location != paragraph["source_location"]:
                 errors.append(f"{item_id}: 원문 위치가 일치하지 않습니다.")
+            if field in DATE_FIELDS and "title" in item:
+                expected_title = schedule_title(field, item, paragraph_text)
+                if item["title"] != expected_title:
+                    errors.append(f"{item_id}: 일정 제목이 원문 목적과 일치하지 않습니다.")
     return errors
 
 
