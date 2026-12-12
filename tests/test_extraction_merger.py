@@ -13,6 +13,7 @@ from ai.extraction_merger import merge_extraction
 from ai.extraction_normalizer import (
     FIELDS,
     _complete_documents_from_actions,
+    _normalize_value,
     _propagate_conflicts_to_actions,
     normalize_extraction,
 )
@@ -32,6 +33,36 @@ from extraction import (
 from ai.result_contract import build_review_evidence, validate_analysis_result_semantics
 from preprocessing import build_common_document
 from parser.document_parser import parse_document
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    (">=", "at_least"),
+    ("greater_than_or_equal", "at_least"),
+    ("gte", "at_least"),
+    ("<=", "at_most"),
+    ("less_than_or_equal", "at_most"),
+    ("less_or_equal", "at_most"),
+])
+def test_comparator_aliases_normalize_only_equal_boundaries(source, expected):
+    value = _normalize_value(
+        "eligibility_conditions",
+        {"subject": "신청자", "attribute": "평점", "comparator": source, "value": "3"},
+        "합성 자격 조건",
+        "평점 3점 이상",
+    )
+
+    assert value["comparator"] == expected
+
+
+def test_strict_comparator_is_not_coerced_to_inclusive_boundary():
+    value = _normalize_value(
+        "eligibility_conditions",
+        {"subject": "신청자", "attribute": "평점", "comparator": "<", "value": "3"},
+        "합성 자격 조건",
+        "평점 3점 미만",
+    )
+
+    assert value["comparator"] == "<"
 
 
 def adapted_document(*texts: str):

@@ -236,7 +236,8 @@ def _run_batch_locked(manifest_path: Path, approval_path: Path, pricing_path: Pa
     """무료 한도 중단 시 예약·완료 작업을 보존하고 명시적 재개만 허용한다."""
     from evaluation.pilot_dataset import require_pilot_document
     from evaluation.pilot_scoring import (rule_candidates_response, score_known_items,
-        summarize_operational, render_pilot_tables, align_prediction_scopes)
+        summarize_operational, render_pilot_tables, align_prediction_scopes,
+        source_image_dimensions)
     for path in (manifest_path, approval_path, pricing_path, output):
         _private_path(path, ROOT / 'evaluation')
     _private_path(output, ROOT / 'evaluation/validation_reports')
@@ -422,7 +423,10 @@ def _run_batch_locked(manifest_path: Path, approval_path: Path, pricing_path: Pa
                             report.get('model_input', {}).get('paragraphs', []))
                     if response is not None and 'schema_version' not in response:
                         response = {'schema_version': report['versions']['result_schema_version'], **response}
-                    predicted_scopes = align_prediction_scopes(label, response, row.get('scopes', {}))
+                    predicted_scopes = align_prediction_scopes(
+                        label, response, row.get('scopes', {}),
+                        image_dimensions=source_image_dimensions(document.source_path),
+                    )
                     score = score_known_items(label, response, scopes=row.get('scopes'),
                         prediction_scopes=predicted_scopes, excluded_items=row.get('excluded_items', []),
                         status=run['status'], date_eligible_ids=approval.get('date_eligible_ids', {}).get(document.document_id))
@@ -505,7 +509,7 @@ def summarize_saved_reports(manifest_path: Path, approval_path: Path, pricing_pa
                              directory: Path, output_path: Path) -> dict:
     """저장된 실제 응답만으로 집계를 복구한다. 모델을 다시 호출하지 않는다."""
     from evaluation.pilot_scoring import (align_prediction_scopes, rule_candidates_response,
-        score_known_items, summarize_operational, render_pilot_tables)
+        score_known_items, source_image_dimensions, summarize_operational, render_pilot_tables)
     _private_path(directory, ROOT / 'evaluation/validation_reports')
     manifest = json.loads(manifest_path.read_text())
     approval = json.loads(approval_path.read_text())
@@ -528,7 +532,10 @@ def summarize_saved_reports(manifest_path: Path, approval_path: Path, pricing_pa
                     report.get('model_input', {}).get('paragraphs', []))
             if response is not None and 'schema_version' not in response:
                 response = {'schema_version': report['versions']['result_schema_version'], **response}
-            alignment = align_prediction_scopes(label, response, row['scopes']) if run['status']=='success' else {}
+            alignment = align_prediction_scopes(
+                label, response, row['scopes'],
+                image_dimensions=source_image_dimensions(ROOT / row['source_file']),
+            ) if run['status']=='success' else {}
             score = score_known_items(label, response, scopes=row['scopes'], prediction_scopes=alignment,
                 excluded_items=row['excluded_items'], status=run['status'],
                 date_eligible_ids=approval.get('date_eligible_ids', {}).get(doc_id))

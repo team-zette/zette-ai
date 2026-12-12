@@ -153,6 +153,12 @@ DATE_DEFAULTS = DEFAULTS["final_deadlines"]
 # Gemini 표현과 최종 스키마 표현 간의 명확한 매핑
 COMPARATOR_ALIASES = {
     "equal": "equals",
+    ">=": "at_least",
+    "greater_than_or_equal": "at_least",
+    "gte": "at_least",
+    "<=": "at_most",
+    "less_than_or_equal": "at_most",
+    "less_or_equal": "at_most",
 }
 
 ALLOWED_CHANNELS = {
@@ -304,6 +310,22 @@ def _normalize_date(value: Any, label: str) -> dict:
     date_type = value["date_type"]
     start_iso = value["start_iso"]
     end_iso = value["end_iso"]
+
+    if date_type in {"exact_datetime", "date_range", "open_ended"} and value.get("precision") == "minute":
+        boundaries = [item for item in (start_iso, end_iso) if isinstance(item, str)]
+        if any(
+            re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:?\d{2})", item) is None
+            for item in boundaries
+        ):
+            # Keep the directly grounded date candidate reviewable when its
+            # datetime lacks an explicit offset; never publish it as a valid
+            # minute-precision value or infer a timezone from the locale.
+            value["date_type"] = "ambiguous"
+            value["start_iso"] = None
+            value["end_iso"] = None
+            value["timezone"] = None
+            value["precision"] = "unknown"
+            date_type = value["date_type"]
 
     if date_type in ("exact_date", "exact_datetime"):
         if start_iso is None and end_iso is None:

@@ -86,6 +86,138 @@ def test_operational_runs_are_independent_and_rule_only_never_calls_model(tmp_pa
     assert all(r["cost_comparison_eligible"] is True for r in reports)
 
 
+def test_rule_only_skips_prompt_serialization_and_request_metering(tmp_path):
+    document, config, provider, parser = sample(tmp_path)
+    def fail_if_model_metered(_text):
+        pytest.fail("RULE_ONLY must use local input sizing")
+
+    config = replace(
+        config,
+        model_id="",
+        system_instruction="",
+        input_config=replace(config.input_config, measure=fail_if_model_metered),
+    )
+    provider.network_allowed = True
+    provider.generate = lambda *_args: pytest.fail("RULE_ONLY must not call the provider")
+
+    report = execution.execute_evaluation(
+        document=document,
+        config=config,
+        provider=provider,
+        parser=parser,
+        budget=execution.CallBudget(3),
+        phase="operational",
+        mode="RULE_ONLY",
+    )
+
+    assert report["status"] == "success"
+    assert report["api_calls"] == 0
+    assert report["token_count_api_calls"] == 0
+    assert report["input_adaptation_measurement_basis"] == "local_unicode_codepoints"
+    assert report["runs"][0]["model_input_budget_evaluated"] is False
+    assert report["runs"][0]["date_candidates"]
+
+
+def test_rule_candidates_survive_model_request_budget_failure(tmp_path):
+    document, config, provider, parser = sample(tmp_path)
+    config = replace(
+        config,
+        input_config=replace(
+            config.input_config,
+            measure=lambda text: 100_001 if text.startswith('{"contents":') else len(text),
+        ),
+    )
+
+    report = execution.execute_evaluation(
+        document=document,
+        config=config,
+        provider=provider,
+        parser=parser,
+        budget=execution.CallBudget(3),
+    )
+
+    rule, gemini, hybrid = report["runs"]
+    assert report["status"] == "failure"
+    assert report["failed_stage"] == "model_input_budget"
+    assert rule["status"] == "success"
+    assert rule["date_candidates"]
+    assert gemini["status"] == hybrid["status"] == "failure"
+    assert provider.inputs == []
+
+
+def test_model_request_uses_compact_locations_but_keeps_full_local_input():
+    model_input = {
+        "document_complete": True,
+        "coverage": {"complete": True},
+        "date_candidates": [],
+        "paragraphs": [{
+            "input_index": 0,
+            "text": "신청 기간은 2027년 1월 1일부터 1월 31일까지",
+            "source_location": {
+                "locator_type": "image_region", "page": 1, "section": "일정",
+                "paragraph_index": 7, "table_index": 2, "cell": "B3",
+                "image_region": {"x": 100, "y": 200, "width": 300, "height": 50, "unit": "pixel"},
+                "locator_text": "원본 위치 식별 정보",
+            },
+        }],
+    }
+    before = deepcopy(model_input)
+
+    serialized = json.loads(execution._serialize_model_input(model_input))
+
+    assert model_input == before
+    assert serialized["paragraphs"][0]["input_index"] == 0
+    assert serialized["paragraphs"][0]["text"] == model_input["paragraphs"][0]["text"]
+    assert serialized["paragraphs"][0]["source_location"] == {
+        "page": 1, "section": "일정", "table_index": 2, "cell": "B3",
+    }
+    assert "paragraph_index" not in serialized["paragraphs"][0]["source_location"]
+    assert "image_region" not in serialized["paragraphs"][0]["source_location"]
+
+
+def test_evaluation_provider_sends_same_compact_contents_that_it_measures(tmp_path, monkeypatch):
+    from ai import gemini_extractor
+
+    _, config, _, _ = sample(tmp_path)
+    meter = execution.GeminiTokenMeter(config.model_id)
+    meter.count_request = MagicMock(return_value=100)
+    config = replace(
+        config,
+        execution_origin="actual",
+        measurement_basis="operational_tokens",
+        max_output_tokens=100,
+        input_config=replace(config.input_config, measure=meter),
+    )
+    client = MagicMock()
+    client.models.generate_content.return_value = SimpleNamespace(text='{"fields":{}}')
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-key")
+    monkeypatch.setattr(gemini_extractor, "_make_client", lambda *_args: client)
+    budget = execution.CallBudget(
+        3, approved_cost_limit_usd=.01, pricing=synthetic_pricing(config.model_id),
+    )
+    model_input = {
+        "document_complete": True,
+        "coverage": {"complete": True},
+        "date_candidates": [],
+        "paragraphs": [{
+            "input_index": 0, "text": "일정 문맥",
+            "source_location": {
+                "locator_type": "image_region", "page": 1, "paragraph_index": 7,
+                "image_region": {"x": 10, "y": 10, "width": 20, "height": 10, "unit": "percent"},
+            },
+        }],
+    }
+
+    execution.GeminiEvaluationProvider().generate(
+        model_input, config, datetime.now(timezone.utc) + execution.timedelta(seconds=30), budget,
+    )
+
+    measured_contents = meter.count_request.call_args.args[0]
+    sent_contents = client.models.generate_content.call_args.kwargs["contents"]
+    assert sent_contents == measured_contents
+    assert "image_region" not in json.loads(sent_contents)["paragraphs"][0]["source_location"]
+
+
 def test_unknown_usage_stays_unknown_and_cost_has_no_imputed_zero(tmp_path):
     document, config, provider, parser = sample(tmp_path)
     report = execution.execute_evaluation(document=document, config=config, provider=provider,
