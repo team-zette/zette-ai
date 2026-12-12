@@ -8,12 +8,14 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pytesseract import Output
 
 from parser.errors import OCRError, OCRNoTextError, ParserError, ParserTimeoutError
+from parser.large_image_ocr import refine_large_image
 from parser.ocr_layout import _intersection, image_lines, join_wrapped_lines, reading_order, reconcile_lines
-from parser.ocr_regions import choose_region_line, read_region, select_regions
+from parser.ocr_regions import choose_region_line, condition_continuation, read_region, select_regions
 
 OCR_LANG = "kor+eng"
 MAX_CONTRAST_PASS_PIXELS = 4_000_000
 CONTRAST_PASS_SECONDS = 3.0
+MAX_REGION_PASSES = 6
 
 
 def configure_tesseract():
@@ -48,6 +50,7 @@ def ocr_image_data(
     psm: int = 3,
     *,
     timeout_sec: float | None = None,
+    lang: str = OCR_LANG,
 ) -> dict:
     """Tesseract를 실행하고 단어 단위 OCR 결과를 반환한다.
 
@@ -62,7 +65,7 @@ def ocr_image_data(
         raise ParserTimeoutError("OCR 호출에 사용할 시간이 남아 있지 않습니다.")
 
     kwargs = {
-        "lang": OCR_LANG,
+        "lang": lang,
         "config": f"--psm {psm}",
         "output_type": Output.DICT,
     }
@@ -143,6 +146,10 @@ def extract_image_text(
                     "지원하지 않는 이미지 형식입니다.",
                     reason="UNSUPPORTED_IMAGE_FORMAT",
                 )
+            try:
+                display_orientation_verified = img.getexif().get(274, 1) == 1
+            except (OSError, SyntaxError, TypeError, ValueError):
+                display_orientation_verified = False
             image = _to_rgb(img)
     except (UnidentifiedImageError, OSError) as exc:
         raise ParserError(
@@ -164,12 +171,17 @@ def extract_image_text(
     pass_count = 1
     conflicts = []
     available = remaining_seconds(deadline, return_margin_sec=return_margin_sec)
-    if image.width * image.height <= MAX_CONTRAST_PASS_PIXELS and (
-        available is None or available >= CONTRAST_PASS_SECONDS + 1
-    ):
+    large_image = image.width * image.height > MAX_CONTRAST_PASS_PIXELS
+    if large_image and (available is None or available >= CONTRAST_PASS_SECONDS + 1):
+        lines, extra_passes = refine_large_image(
+            image, lines, ocr_image_data, perf_counter() + CONTRAST_PASS_SECONDS,
+            max_pixels=MAX_CONTRAST_PASS_PIXELS, max_passes=MAX_REGION_PASSES,
+        )
+        pass_count += extra_passes
+    elif not large_image and (available is None or available >= CONTRAST_PASS_SECONDS + 1):
         supplemental_deadline = perf_counter() + CONTRAST_PASS_SECONDS
         regions = select_regions(image, lines)
-        for region in regions:
+        for region in regions[:MAX_REGION_PASSES]:
             remaining = remaining_seconds(deadline, return_margin_sec=return_margin_sec)
             budget = supplemental_deadline - perf_counter()
             if remaining is not None:
@@ -187,6 +199,8 @@ def extract_image_text(
                 continue
             original = lines[region.index]
             chosen, conflict = choose_region_line(original, alternatives, region.kind)
+            if region.kind == "condition" and conflict is None:
+                chosen = condition_continuation(chosen, alternatives, lines) or chosen
             lines[region.index] = chosen
             if conflict is not None:
                 conflicts.append((chosen, conflict))
@@ -226,6 +240,7 @@ def extract_image_text(
             })
     return {
         "page": 1,
+        "display_orientation_verified": display_orientation_verified,
         "coordinate_system": {
             "width": image.width, "height": image.height,
             "unit": "pixel", "space": "original_image",

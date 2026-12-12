@@ -26,7 +26,7 @@ from ai.schedule_context import (
     obligation_key,
     referenced_paragraphs,
 )
-from ai.text_utils import locate_text, resolve_evidence_quote
+from ai.text_utils import contains_text, locate_text, resolve_evidence_quote
 from ai.date_value_utils import canonical_iso, iso_equal, range_end_value
 from ai.schedule_title import schedule_title
 from extraction.merge_policy import DateCandidatePolicy
@@ -793,7 +793,6 @@ def _unverified_item(prefix: str, note: str) -> dict:
 COMPLETABLE_DATE_TYPES = {
     "exact_date",
     "exact_datetime",
-    "date_range",
     "time_unspecified",
     "relative_deadline",
 }
@@ -1020,6 +1019,8 @@ def _complete_deadlines_from_actions(
     output: dict,
     paragraphs: list,
     source_trace: dict[str, int] | None = None,
+    removed_deadline_sources: frozenset[int] = frozenset(),
+    date_candidates: tuple | list = (),
 ) -> None:
     """실행사항의 due_date가 있는데 그 문단에 마감 항목이 없으면 보완한다.
 
@@ -1075,9 +1076,20 @@ def _complete_deadlines_from_actions(
 
         if paragraph_index is None or coverage_uncertain:
             continue
+        related = {paragraph_index, *referenced_paragraphs(paragraphs, paragraph_index)}
+        if related & removed_deadline_sources:
+            continue
 
         if paragraph_index in covered or covered.intersection(
             referenced_paragraphs(paragraphs, paragraph_index)
+        ):
+            continue
+        quote = action.get("evidence_quote") or ""
+        if not re.search(r"마감|기한|까지|이내|안에|deadline|\bdue\b|\bwithin\b", quote, re.IGNORECASE):
+            continue
+        if not any(
+            _backs_completed_deadline(candidate, paragraphs, paragraph_index, quote, due_date)
+            for candidate in date_candidates
         ):
             continue
 
@@ -1121,6 +1133,23 @@ def _complete_deadlines_from_actions(
 
     # 마감이 하나도 없어서 not_found만 있던 경우에는 not_found를 대체한다.
     fields["final_deadlines"] = existing + added
+
+
+def _backs_completed_deadline(candidate, paragraphs, index, quote, due_date):
+    if not isinstance(candidate, dict) or candidate.get("review_required"):
+        return False
+    location = candidate.get("source_location")
+    source = candidate.get("source_text")
+    if (not isinstance(location, dict) or not isinstance(source, str)
+            or index not in _candidate_input_indices(candidate, location, paragraphs)
+            or not contains_text(quote, source)):
+        return False
+    expected = candidate.get("normalized_value")
+    if not isinstance(expected, dict):
+        return False
+    if expected.get("date_type") == "exact_date" and due_date.get("date_type") == "time_unspecified":
+        expected = {**expected, "date_type": "time_unspecified"}
+    return _same_date(expected, due_date)
 
 
 def _quote_linked(first: Any, second: Any) -> bool:
@@ -1300,112 +1329,125 @@ def _linked_document_ids(action: dict, documents: list, paragraphs: list,    sou
     return list(dict.fromkeys(d["item_id"] for d, _ in candidates))
 
 
-def _link_deadline_dependencies(
-    output: dict,
-    paragraphs: list,
-    source_trace: dict[str, int] | None = None,
-) -> None:
-    """실행사항의 dependency_item_ids를 서류·마감 항목과 연결한다.
+def _deadline_obligation_keys(deadline, paragraphs, source_trace, date_candidates):
+    index = _paragraph_of(deadline, paragraphs, source_trace)
+    value = deadline.get("normalized_value")
+    keys = set()
+    if index is not None and isinstance(value, dict):
+        for candidate in date_candidates:
+            if not isinstance(candidate, dict):
+                continue
+            source = candidate.get("source_text")
+            location = candidate.get("source_location")
+            expected = candidate.get("normalized_value")
+            if (isinstance(location, dict) and isinstance(source, str) and isinstance(expected, dict)
+                    and index in _candidate_input_indices(candidate, location, paragraphs)
+                    and contains_text(deadline.get("evidence_quote"), source)
+                    and (_same_date(value, expected) or _same_date(value, range_end_value(expected)))):
+                keys.add(obligation_key(paragraphs, index, source))
+    if not keys:
+        keys.add(item_obligation_key(paragraphs, deadline, source_trace))
+    return keys
 
-    최종 item_id가 정해진 뒤에 Python이 연결하므로 모델이 ID를
-    미리 예측할 필요가 없다. 모델이 넣은 연결은 사용하지 않고
-    원문 위치와 근거로 다시 계산한다.
-    서류 ID를 먼저, 마감 ID를 뒤에 둔다.
-    """
+
+def _resolve_action_deadlines(output, paragraphs, source_trace=None, date_candidates=()):
+    """Decide due dates and references using only the finalized deadline list."""
     fields = output["fields"]
-
+    deadlines = fields["final_deadlines"]
+    by_id = {item["item_id"]: item for item in deadlines}
+    available = [item for item in deadlines if item["item_status"] in {"present", "insufficient_evidence"}]
+    keys_by_id = {
+        item["item_id"]: _deadline_obligation_keys(item, paragraphs, source_trace, date_candidates)
+        for item in available
+    }
     for action in fields["required_actions"]:
-        if action["item_status"] != "present":
+        original = action.get("normalized_value")
+        if action["item_status"] != "present" or not isinstance(original, dict):
             continue
+        document_ids = _linked_document_ids(action, fields["required_documents"], paragraphs, source_trace)
+        key = item_obligation_key(paragraphs, action, source_trace)
+        index = _paragraph_of(action, paragraphs, source_trace)
+        references = referenced_paragraphs(paragraphs, index)
+        same_obligation = [item for item in available if key is not None and key in keys_by_id[item["item_id"]]]
+        if not same_obligation:
+            referenced = [item for item in available if _paragraph_of(item, paragraphs, source_trace) in references]
+            if len(referenced) == 1 and _linked_deadline_ids(action, referenced, paragraphs, source_trace):
+                same_obligation = referenced
 
-        normalized = action.get("normalized_value")
-
-        if not isinstance(normalized, dict):
-            continue
-
-        normalized["dependency_item_ids"] = (
-            _linked_document_ids(
-                action,
-                fields["required_documents"],
-                paragraphs,
-                source_trace,
-            )
-            + _linked_deadline_ids(
-                action,
-                fields["final_deadlines"],
-                paragraphs,
-                source_trace,
-            )
+        # Plan conflict propagation without changing the output or its linked deadlines.
+        planned = deepcopy(action)
+        value = planned["normalized_value"]
+        value["dependency_item_ids"] = [item["item_id"] for item in same_obligation]
+        _propagate_conflicts_to_actions(
+            {"fields": {"final_deadlines": deadlines, "required_actions": [planned]}},
+            paragraphs, source_trace,
         )
-
-
-# 실행사항 인용문에 기한이 언급되어 있는지 판단하는 표현
-# ('6월 15일까지', '5일 이내', '2주 안에' 등)
-DEADLINE_MENTION = re.compile(
-    r"\d{1,2}\s*월\s*\d{1,2}\s*일"
-    r"|\d+\s*(?:일|주|개월|영업일)\s*(?:이내|안에|전까지)"
-)
-UNRESOLVED_DATE_REASONS = (
-    "date_incomplete",
-    "normalization_uncertain",
-    "ambiguous_source",
-)
-
-
-def _flag_unresolved_due_dates(output: dict) -> None:
-    """기한이 언급되었지만 확정되지 않은 실행사항을 검토 대상으로 남긴다. (리뷰 #10)
-
-    due_date가 null이고 확정된 마감(정규화 값이 있는 마감)과도 연결되지 않았는데,
-    - 근거가 부족한(insufficient_evidence) 마감과 연결되었거나
-    - 인용문에 기한 표현이 있으면
-    행동 자체는 present로 유지하되 검토 사유와 설명을 추가한다.
-    """
-    fields = output["fields"]
-    deadlines = {item["item_id"]: item for item in fields["final_deadlines"]}
-
-    for action in fields["required_actions"]:
-        if action["item_status"] != "present":
-            continue
-
-        normalized = action.get("normalized_value")
-
-        if not isinstance(normalized, dict) or normalized.get("due_date") is not None:
-            continue
-
-        linked = [
-            deadlines[item_id]
-            for item_id in normalized.get("dependency_item_ids", [])
-            if item_id in deadlines
+        due_date = value.get("due_date")
+        eligible = [
+            by_id[item_id] for item_id in value["dependency_item_ids"]
+            if by_id[item_id]["item_status"] == "present"
+            and isinstance(by_id[item_id].get("normalized_value"), dict)
+            and by_id[item_id]["normalized_value"].get("date_type") != "ambiguous"
         ]
+        review_for_missing_due = {"evidence_insufficient", "normalization_uncertain"}.issubset(
+            action.get("review_reasons", [])
+        )
+        matching = [
+            item["item_id"] for item in eligible
+            if _same_date(due_date, item["normalized_value"])
+            or (due_date is None and not review_for_missing_due and len(eligible) == 1)
+        ]
+        value["dependency_item_ids"] = document_ids + matching
+        if matching and due_date is not None:
+            decision = "VERIFIED_DEADLINE_LINKED"
+            if _same_date(original.get("due_date"), due_date):
+                decision = "VERIFIED_DUE_DATE_RETAINED"
+        elif due_date is not None:
+            if due_date.get("date_type") == "ambiguous" or (same_obligation and not eligible):
+                decision = "DATE_UNRESOLVED"
+            elif eligible:
+                decision = "DATE_MISMATCH"
+            elif any(_same_date(due_date, item.get("normalized_value")) for item in available):
+                decision = "DIFFERENT_OBLIGATION"
+            else:
+                decision = "NO_LINKABLE_DEADLINE"
+            value["due_date"] = None
+            _mark_unresolved_action_deadline(planned, same_obligation)
+        elif matching:
+            decision = "VERIFIED_DEADLINE_LINKED"
+        elif (same_obligation and not eligible) or re.search(
+            r"\d{1,2}\s*월\s*\d{1,2}\s*일\s*까지|\d+\s*(?:일|주|개월|영업일)\s*(?:이내|안에|전까지)",
+            action.get("evidence_quote") or "",
+        ):
+            decision = "DATE_UNRESOLVED"
+            _mark_unresolved_action_deadline(planned, same_obligation)
+        else:
+            decision = "NO_DUE_DATE"
+        action.update(planned)
+        item_id = action.get("item_id")
+        if isinstance(item_id, str) and re.fullmatch(r"ACT-[0-9]{3,8}", item_id):
+            logging.getLogger("uvicorn.error").info(
+                "ai_action_deadline_decision %s",
+                json.dumps({"stage": "final_action_deadline_resolution", "item_id": item_id,
+                            "decision": decision, "deadline_ids": [
+                                value for value in matching
+                                if isinstance(value, str) and re.fullmatch(r"DL-[0-9]{3,8}", value)
+                            ]}, separators=(",", ":")),
+            )
 
-        if any(d.get("normalized_value") for d in linked):
-            continue
 
-        insufficient = [d for d in linked if d["item_status"] == "insufficient_evidence"]
-        mentioned = DEADLINE_MENTION.search(action.get("evidence_quote") or "")
-
-        if not insufficient and not mentioned:
-            continue
-
-        added = ["evidence_insufficient"]
-        for deadline in insufficient:
-            added += [r for r in deadline.get("review_reasons", []) if r in UNRESOLVED_DATE_REASONS]
-        if len(added) == 1:
-            added.append("normalization_uncertain")
-
-        reasons = action.setdefault("review_reasons", [])
-        for reason in added:
-            if reason not in reasons:
-                reasons.append(reason)
-
-        action["review_required"] = True
-
-        note = "관련 기한이 언급되어 있으나 확정되지 않아 확인이 필요합니다."
-        existing = action.get("review_note")
-        if not (isinstance(existing, str) and existing.strip()):
-            action["review_note"] = note
-        elif "기한" not in existing:
-            action["review_note"] = f"{existing.strip()} {note}"
+def _mark_unresolved_action_deadline(action, linked):
+    reasons = action["review_reasons"]
+    for reason in ("evidence_insufficient", "normalization_uncertain"):
+        if reason not in reasons:
+            reasons.append(reason)
+    if any("date_incomplete" in item.get("review_reasons", []) for item in linked) and "date_incomplete" not in reasons:
+        reasons.append("date_incomplete")
+    action["review_required"] = True
+    note = "연결할 수 있는 확정 마감일이 없어 실행사항의 기한을 확인해야 합니다."
+    existing = action.get("review_note") or ""
+    if note not in existing:
+        action["review_note"] = " ".join(filter(None, (existing, note)))
 
 
 def _propagate_conflicts_to_actions(
@@ -1518,11 +1560,8 @@ def _propagate_conflicts_to_actions(
             "기한 확인이 필요합니다."
         )
 
-        action["review_note"] = (
-            f"{existing_note} {conflict_note}"
-            if existing_note
-            else conflict_note
-        )
+        if conflict_note not in (existing_note or ""):
+            action["review_note"] = " ".join(filter(None, (existing_note, conflict_note)))
 
 
 # =========================================================
@@ -1721,6 +1760,27 @@ GPA_THRESHOLD_OPERATORS = {
 }
 
 
+def _needs_image_condition_review(field, location, value, quote, paragraph):
+    if field != "eligibility_conditions" or location.get("locator_type") != "image_region":
+        return False
+    from parser.ocr_regions import NOISY_TAIL, SCALE_QUALIFIER
+
+    if NOISY_TAIL.search(quote) or _needs_image_gpa_review(field, location, value, quote):
+        return True
+    if not GPA_ATTRIBUTE.search(str(value.get("attribute") or "")):
+        return False
+    expected = SCALE_QUALIFIER.search(paragraph)
+    if not expected:
+        return bool(re.search(r"[({（][^\n)）}]*만\s*점", paragraph))
+    qualifier_line = paragraph[paragraph.rfind("\n", 0, expected.start()) + 1:].split("\n", 1)[0]
+    if re.search(r"[({（\[]", qualifier_line) and not re.search(r"[)）}\]]", qualifier_line):
+        return True
+    scale = re.escape(expected.group().split("만")[0].strip())
+    rendered = " ".join(str(value.get(key) or "") for key in ("condition", "value", "unit"))
+    return (SCALE_QUALIFIER.search(quote) is None
+            or not re.search(rf"(?<![\d.]){scale}(?![\d.])\s*만\s*점|/\s*{scale}(?![\d.])", rendered))
+
+
 def _needs_image_gpa_review(field: str, location: dict, value: dict, quote: str) -> bool:
     """An OCR number alone cannot establish a GPA threshold and its direction."""
     if field != "eligibility_conditions" or location.get("locator_type") != "image_region":
@@ -1746,6 +1806,7 @@ def normalize_extraction(
     date_candidate_policy: DateCandidatePolicy = DateCandidatePolicy.STRICT,
     source_trace: dict[str, int] | None = None,
     evidence_trace: dict[str, EvidenceDiagnostic] | None = None,
+    removed_deadline_sources: frozenset[int] = frozenset(),
 ) -> dict:
     """중간 JSON을 최종 fields 형식으로 변환한다.
 
@@ -2165,13 +2226,13 @@ def normalize_extraction(
                     )
 
                 normalized = None
-            if normalized is not None and _needs_image_gpa_review(
-                field, paragraph["source_location"], normalized, quote,
+            if normalized is not None and _needs_image_condition_review(
+                field, paragraph["source_location"], normalized, quote, paragraph["text"],
             ):
                 if "normalization_uncertain" not in reasons:
                     reasons.append("normalization_uncertain")
                 review_required = True
-                context_note = "OCR 인용만으로 평점의 비교 조건을 확인하기 어려워 원문 확인이 필요합니다."
+                context_note = "OCR 인용과 신청 자격의 비교 또는 보충 조건을 원문에서 확인해야 합니다."
                 note = f"{note.strip()} {context_note}" if isinstance(note, str) and note.strip() else context_note
             if source_trace is not None:
                 source_trace[f"{prefix}-{number:03d}"] = index
@@ -2202,10 +2263,10 @@ def normalize_extraction(
         output,
         paragraphs,
         source_trace=source_trace,
+        removed_deadline_sources=removed_deadline_sources,
+        date_candidates=document_input.get("date_candidates", []),
     )
-    _link_deadline_dependencies(output, paragraphs, source_trace)
-    _propagate_conflicts_to_actions(output, paragraphs, source_trace)
-    _flag_unresolved_due_dates(output)
+    _resolve_action_deadlines(output, paragraphs, source_trace, document_input.get("date_candidates", []))
 
     for field in ("periods", "final_deadlines"):
         for item in output["fields"][field]:

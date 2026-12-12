@@ -1005,6 +1005,51 @@ def _restore_text(
 
     return recoveries[0]
 
+def add_display_location_hints(adapted: ExtractionInputAdapterResult, items) -> None:
+    """Decorate verified response items after all source identity checks."""
+    context = adapted._recovery_context
+    if context is None:
+        return
+    document = context["document"]
+    kind = document["file_type"]
+    if kind not in {"pdf", "image"}:
+        return
+    surfaces = {surface["surface_id"]: surface for surface in document["surfaces"]
+                if surface.get("display_orientation_verified") is True}
+    if not surfaces:
+        return
+    supported_locators = {"pdf_text", "pdf_table"} if kind == "pdf" else {"image_region"}
+    labels = ("상단", "중단", "하단")
+    for item in items:
+        location = item.get("source_location")
+        quote = item.get("evidence_quote")
+        if (not isinstance(location, dict) or location.get("locator_type") not in supported_locators
+                or location.get("locator_text") is not None or not isinstance(quote, str) or not quote):
+            continue
+        try:
+            recovered = _restore_text(adapted, location, quote)
+        except SourceRestorationError:
+            continue
+        if recovered["evidence_quote"] != quote or recovered["source_location"] != location:
+            continue
+        fragments = recovered["source_fragments"]
+        if len(fragments) != 1 or len(recovered["source_refs"]) != 1:
+            continue
+        position = fragments[0]["position"]
+        surface = surfaces.get(position.get("surface_id"))
+        region = position.get("region")
+        if surface is None or not isinstance(region, dict):
+            continue
+        height = surface["height"]
+        top = region["y"]
+        bottom = top + region["height"]
+        for index, label in enumerate(labels):
+            if height * index / 3 <= top < bottom <= height * (index + 1) / 3:
+                prefix = "페이지" if kind == "pdf" else "이미지"
+                item["source_location"] = {**location, "locator_text": f"{prefix} {label}"}
+                break
+
+
 def _restore_value_in_quote(
     adapted: ExtractionInputAdapterResult,
     quote_recovery: dict[str, Any],

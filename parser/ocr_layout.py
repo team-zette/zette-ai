@@ -23,7 +23,8 @@ class Line:
         return self.bbox[3] - self.bbox[1]
 
 
-def image_lines(data: dict, width: int, height: int, *, preserve_word_order=False) -> tuple[list[Line], list[int]]:
+def image_lines(data: dict, width: int, height: int, *, preserve_word_order=False,
+                split_columns=True) -> tuple[list[Line], list[int]]:
     rows = defaultdict(list)
     for i, value in enumerate(data["text"]):
         text = value.strip()
@@ -50,7 +51,7 @@ def image_lines(data: dict, width: int, height: int, *, preserve_word_order=Fals
                     and previous.confidence < 75
                     and re.match(r"\d+[./]", word.text)
                 )
-                if gap > split_gap or (mixed_sizes and gap > .85 * min(word.height, previous.height)):
+                if split_columns and (gap > split_gap or (mixed_sizes and gap > .85 * min(word.height, previous.height))):
                     cuts.append((word.bbox[0] + previous.bbox[2]) // 2)
                     chunks.append([])
             chunks[-1].append(word)

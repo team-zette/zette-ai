@@ -114,6 +114,8 @@ def extract_document_title(
             title = _clean_title(line)
 
             if title and TITLE_PATTERN.search(title):
+                if file_type == "image" and re.match(r"^[!|?\[\]{}]+", title):
+                    return None
                 return title
 
     return None

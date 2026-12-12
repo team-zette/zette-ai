@@ -12,6 +12,7 @@ from ai.extraction_errors import OutputValidationError
 from ai.extraction_merger import merge_extraction
 from ai.extraction_normalizer import (
     FIELDS,
+    _resolve_action_deadlines,
     _complete_documents_from_actions,
     _propagate_conflicts_to_actions,
     normalize_extraction,
@@ -86,6 +87,215 @@ def present_date(index: int, quote: str, value: str) -> dict:
 
 def field_item(merged, field_name: str, number: int = 0) -> dict:
     return merged.result["fields"][field_name][number]
+
+
+def test_labeled_ocr_ranges_keep_roles_and_original_evidence():
+    apply = "지원 접수 12 월 1 일 (월) ~ 12 월 15 일 (화)"
+    activity = "활동 기간: 2027 년 1 월 1 일 ~ 12 월 31 일"
+    event = "결과 발표 2026 년 12 월 21 일"
+    doc = adapted_document(apply, activity, activity, event).document_input
+
+    def uncertain(index, quote):
+        return {
+            **present_date(index, quote, "2026-12-15"),
+            "item_status": "insufficient_evidence",
+            "normalized_value": None,
+            "review_reasons": ["evidence_insufficient", "normalization_uncertain"],
+            "review_note": "날짜 확인 필요",
+        }
+
+    raw = intermediate("final_deadlines", [
+        uncertain(0, apply), uncertain(1, activity), uncertain(1, activity), uncertain(2, activity),
+        present_date(3, event, "2026-12-21"),
+    ])
+    result = merge_extraction(raw, doc).result["fields"]
+    assert result["final_deadlines"][0]["item_status"] == "not_found"
+    periods = result["periods"]
+    assert [entry["evidence_quote"] for entry in periods] == [apply, activity, activity]
+    assert periods[0]["normalized_value"] is None
+    assert all(entry["normalized_value"]["end_iso"] == "2027-12-31" for entry in periods[1:])
+
+
+def test_labeled_schedule_cannot_bypass_grounding():
+    doc = adapted_document("결과 발표 2026년 12월 21일").document_input
+    item = present_date(0, "결과 발표 2026년 12월 25일", "2026-12-25")
+    with pytest.raises(OutputValidationError, match="고유하게 확인"):
+        merge_extraction(intermediate("final_deadlines", [item]), doc)
+
+
+def test_verified_application_end_can_remain_a_deadline_but_activity_end_cannot():
+    apply = "신청 기간: 2026 년 12 월 1 일 ~ 12 월 15 일"
+    activity = "교육 기간: 2026 년 12 월 1 일 ~ 12 월 15 일"
+    doc = adapted_document(apply, activity).document_input
+    raw = intermediate("final_deadlines", [
+        present_date(0, apply, "2026-12-15"), present_date(1, activity, "2026-12-15"),
+    ])
+    result = merge_extraction(raw, doc).result["fields"]
+    assert [item["evidence_quote"] for item in result["final_deadlines"]] == [apply]
+    assert [item["evidence_quote"] for item in result["periods"]] == [activity]
+
+
+def due_action(index, quote, due_date, action="지원 접수"):
+    return {
+        **present_date(index, quote, "2026-12-15"),
+        "normalized_value": {
+            "action": action, "actor": "신청자", "mandatory": True,
+            "due_date": due_date, "timing_relation": "unknown",
+            "dependency_item_ids": ["DL-999"],
+        },
+    }
+
+
+@pytest.mark.parametrize("quote", [
+    "지원 접수 12 월 1 일 (화) ~ 12 월 15 일 (화)",
+    "지원 접수 2026 년 12 월 1 일 (월) ~ 12 월 15 일 (화)",
+])
+def test_reclassified_application_range_keeps_action_without_inventing_a_due_date(quote):
+    doc = adapted_document(quote).document_input
+    candidate, = doc["date_candidates"]
+    if candidate["normalized_value"] is None:
+        assert "요일" in candidate["review_note"]
+        due_date = {
+            **exact_date("2026-12-15"), "date_type": "ambiguous",
+            "start_iso": None, "end_iso": None, "precision": "unknown",
+        }
+    else:
+        due_date = candidate["normalized_value"]
+    deadline = {
+        **present_date(0, quote, "2026-12-15"),
+        "item_status": "insufficient_evidence", "normalized_value": None,
+        "review_reasons": ["evidence_insufficient", "date_incomplete"], "review_note": "원래 검토 사유",
+    }
+    raw = intermediate("final_deadlines", [deadline])
+    action = due_action(0, quote, due_date)
+    action.update(review_reasons=["date_incomplete"], review_note="원래 검토 사유")
+    raw["fields"]["required_actions"] = [action]
+    fields = merge_extraction(raw, doc).result["fields"]
+    kept, = fields["required_actions"]
+    assert fields["final_deadlines"][0]["item_status"] == "not_found"
+    assert fields["periods"][0]["evidence_quote"] == quote
+    assert kept["item_status"] == "present" and kept["evidence_quote"] == quote
+    assert kept["normalized_value"]["due_date"] is None
+    assert kept["normalized_value"]["dependency_item_ids"] == []
+    assert kept["review_required"] and "date_incomplete" in kept["review_reasons"]
+    assert "원래 검토 사유" in kept["review_note"]
+
+
+def test_linked_unresolved_deadline_does_not_override_action_and_is_kept_for_review():
+    quote = "서류 제출 마감: 2026년 12월 15일"
+    doc = adapted_document(quote).document_input
+    raw = intermediate("final_deadlines", [{
+        **present_date(0, quote, "2026-12-15"),
+        "item_status": "insufficient_evidence", "normalized_value": None,
+        "review_reasons": ["evidence_insufficient"], "review_note": "마감 확인",
+    }])
+    raw["fields"]["required_actions"] = [due_action(0, quote, exact_date("2026-12-15"), "서류 제출")]
+    action, = merge_extraction(raw, doc).result["fields"]["required_actions"]
+    assert action["item_status"] == "present" and action["review_required"]
+    assert action["normalized_value"]["due_date"] is None
+    assert action["normalized_value"]["dependency_item_ids"] == []
+
+
+def test_duplicate_deadlines_get_one_id_shared_by_multiple_actions():
+    quote = "신청 마감: 2026년 12월 15일"
+    value = exact_date("2026-12-15")
+    deadline = present_date(0, quote, "2026-12-15")
+    raw = intermediate("final_deadlines", [deadline, deepcopy(deadline)])
+    raw["fields"]["required_actions"] = [
+        due_action(0, quote, value, "신청서 작성"), due_action(0, quote, value, "지원 접수"),
+    ]
+    fields = merge_extraction(raw, adapted_document(quote).document_input).result["fields"]
+    assert [item["item_id"] for item in fields["final_deadlines"]] == ["DL-001"]
+    assert len(fields["required_actions"]) == 2
+    for item in fields["required_actions"]:
+        normalized = item["normalized_value"]
+        assert normalized["dependency_item_ids"] == ["DL-001"]
+        assert normalized["due_date"]["end_iso"] == "2026-12-15"
+
+
+def test_reclassification_preserves_verified_endpoint_for_same_obligation():
+    quote = "신청 기간: 2026년 12월 1일 ~ 12월 15일"
+    doc = adapted_document(quote).document_input
+    period, = doc["date_candidates"]
+    value = exact_date("2026-12-15")
+    deadline = present_date(0, quote, "2026-12-15")
+    whole_range = {**deadline, "normalized_value": period["normalized_value"]}
+    raw = intermediate("final_deadlines", [whole_range, deadline])
+    raw["fields"]["required_actions"] = [due_action(0, quote, value)]
+    fields = merge_extraction(raw, doc).result["fields"]
+    assert [item["item_id"] for item in fields["final_deadlines"]] == ["DL-001"]
+    action, = fields["required_actions"]
+    assert action["normalized_value"]["dependency_item_ids"] == ["DL-001"]
+    assert action["normalized_value"]["due_date"]["end_iso"] == "2026-12-15"
+
+
+@pytest.mark.parametrize(("due_kind", "deadline_specs", "expected_ids", "decision"), [
+    ("exact", (), [], "NO_LINKABLE_DEADLINE"),
+    ("ambiguous", (), [], "DATE_UNRESOLVED"),
+    ("none", (), [], "NO_DUE_DATE"),
+    ("exact", ("match",), ["DL-001"], "VERIFIED_DUE_DATE_RETAINED"),
+    ("exact", ("different",), [], "DIFFERENT_OBLIGATION"),
+    ("exact", ("mismatch",), [], "DATE_MISMATCH"),
+    ("exact", ("unresolved",), [], "DATE_UNRESOLVED"),
+    ("exact", ("mismatch", "match"), ["DL-002"], "VERIFIED_DUE_DATE_RETAINED"),
+    ("exact", ("different", "match"), ["DL-002"], "VERIFIED_DUE_DATE_RETAINED"),
+    ("exact", ("unresolved", "different"), [], "DATE_UNRESOLVED"),
+    ("ambiguous", ("match",), [], "DATE_UNRESOLVED"),
+    ("none", ("match",), ["DL-001"], "VERIFIED_DEADLINE_LINKED"),
+    ("none", ("unresolved",), [], "DATE_UNRESOLVED"),
+])
+def test_final_action_deadline_combinations_are_idempotent(due_kind, deadline_specs, expected_ids, decision, caplog):
+    quote = "신청서 제출 마감: 2026년 12월 15일"
+    different = "추천서 제출 마감: 2026년 12월 15일"
+    paragraphs = adapted_document(quote, different).document_input["paragraphs"]
+    fields = {field: [] for field in FIELDS}
+    trace = {"ACT-001": 0}
+    due = exact_date("2026-12-15") if due_kind != "none" else None
+    if due_kind == "ambiguous":
+        due.update(date_type="ambiguous", start_iso=None, end_iso=None, precision="unknown")
+    for i, spec in enumerate(deadline_specs, 1):
+        item_id = f"DL-{i:03d}"
+        text = different if spec == "different" else quote
+        fields["final_deadlines"].append({
+            "item_id": item_id, "item_status": "insufficient_evidence" if spec == "unresolved" else "present",
+            "source_value": text, "evidence_quote": text,
+            "source_location": paragraphs[int(spec == "different")]["source_location"],
+            "normalized_value": None if spec == "unresolved" else exact_date(
+                "2026-12-16" if spec == "mismatch" else "2026-12-15"
+            ),
+        })
+        trace[item_id] = int(spec == "different")
+    fields["required_actions"] = [{
+        "item_id": "ACT-001", "item_status": "present", "evidence_quote": quote, "source_value": quote,
+        "source_location": paragraphs[0]["source_location"],
+        "normalized_value": {"action": "신청서 제출", "due_date": due, "dependency_item_ids": ["DL-999"]},
+        "review_required": False, "review_reasons": [], "review_note": None,
+    }]
+    result = {"fields": fields}
+    with caplog.at_level("INFO", logger="uvicorn.error"):
+        _resolve_action_deadlines(result, paragraphs, trace)
+    action, = fields["required_actions"]
+    assert action["normalized_value"]["dependency_item_ids"] == expected_ids
+    assert action["normalized_value"]["due_date"] == (due if expected_ids else None)
+    assert action["evidence_quote"] == quote
+    assert decision in caplog.text and quote not in caplog.text
+    snapshot = deepcopy(result)
+    _resolve_action_deadlines(result, paragraphs, trace)
+    assert result == snapshot
+    validate_cross_field_consistency(result)
+
+
+def test_ambiguous_application_action_can_exist_without_a_deadline():
+    quote = "지원 접수 12 월 1 일 (화) ~ 12 월 15 일 (화)"
+    doc = adapted_document(quote).document_input
+    date, = doc["date_candidates"]
+    raw = intermediate("required_actions", [due_action(0, quote, date["normalized_value"])])
+    fields = merge_extraction(raw, doc).result["fields"]
+    action, = fields["required_actions"]
+    assert action["item_status"] == "present" and action["review_required"]
+    assert action["normalized_value"]["due_date"] is None
+    assert action["normalized_value"]["dependency_item_ids"] == []
+    assert fields["final_deadlines"][0]["item_status"] == "not_found"
 
 
 def trace_item(merged, field_name: str, number: int = 0) -> dict:
@@ -459,6 +669,13 @@ def test_conflict_propagation_uses_semantic_iso_set_equality():
     action = output["fields"]["required_actions"][0]
     assert action["normalized_value"]["dependency_item_ids"] == ["DL-001", "DL-002"]
     assert action["normalized_value"]["due_date"] == first_conflict
+    output["fields"].setdefault("required_documents", [])
+    _resolve_action_deadlines(output, paragraphs)
+    assert action["normalized_value"]["dependency_item_ids"] == ["DL-001", "DL-002"]
+    assert action["normalized_value"]["due_date"] == first_conflict
+    settled = deepcopy(output)
+    _resolve_action_deadlines(output, paragraphs)
+    assert output == settled
 
 
 def test_completed_document_name_is_not_written_to_info_log(caplog):
