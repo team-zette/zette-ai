@@ -27,7 +27,7 @@ from ai.schedule_context import (
     referenced_paragraphs,
 )
 from ai.text_utils import contains_text, locate_text, resolve_evidence_quote
-from ai.date_value_utils import canonical_iso, iso_equal, range_end_value
+from ai.date_value_utils import canonical_iso, iso_equal, range_end_value, deadline_boundary_pair
 from ai.schedule_title import schedule_title
 from extraction.merge_policy import DateCandidatePolicy
 
@@ -863,6 +863,12 @@ def _same_date(first: Any, second: Any) -> bool:
     )
 
 
+def _same_deadline(first, second):
+    """Compare deadline boundaries without relaxing general date identity."""
+    first, second = deadline_boundary_pair(first, second)
+    return _same_date(first, second)
+
+
 # 서류명으로 보지 않는 일반 표현 (구체적인 서류명이 없으므로 보완하지 않는다)
 GENERIC_DOCUMENT_NAMES = {
     "서류", "관련 서류", "구비서류", "구비 서류", "제출 서류", "제출서류",
@@ -1416,10 +1422,26 @@ def _resolve_action_deadlines(output, paragraphs, source_trace=None, date_candid
         )
         matching = [
             item["item_id"] for item in eligible
-            if _same_date(due_date, item["normalized_value"])
+            if _same_deadline(due_date, item["normalized_value"])
             or (due_date is None and not review_for_missing_due and len(eligible) == 1)
         ]
         value["dependency_item_ids"] = document_ids + matching
+
+        if matching and isinstance(due_date, dict):
+            if due_date.get("date_type") == "date_range":
+                matched_values = [
+                    by_id[item_id]["normalized_value"]
+                    for item_id in matching
+                ]
+                if all(
+                    item.get("date_type") in {
+                        "exact_date", "exact_datetime", "time_unspecified"
+                    }
+                    for item in matched_values
+                ):
+                    due_date = range_end_value(due_date)
+                    value["due_date"] = due_date
+
         if matching and due_date is not None:
             decision = "VERIFIED_DEADLINE_LINKED"
             if _same_date(original.get("due_date"), due_date):
@@ -1429,7 +1451,7 @@ def _resolve_action_deadlines(output, paragraphs, source_trace=None, date_candid
                 decision = "DATE_UNRESOLVED"
             elif eligible:
                 decision = "DATE_MISMATCH"
-            elif any(_same_date(due_date, item.get("normalized_value")) for item in available):
+            elif any(_same_deadline(due_date, item.get("normalized_value")) for item in available):
                 decision = "DIFFERENT_OBLIGATION"
             else:
                 decision = "NO_LINKABLE_DEADLINE"

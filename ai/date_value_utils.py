@@ -43,3 +43,33 @@ def range_end_value(candidate: dict) -> dict:
         "precision": "minute" if has_time else "date",
         "timezone": candidate.get("timezone") if has_time else None,
     }
+
+
+def deadline_boundary_pair(first, second):
+    """Compare a complete range with a single deadline at its endpoint.
+
+    This helper compares date values only. Callers must independently
+    verify source evidence and obligation identity before linking items.
+    """
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return first, second
+
+    single_types = {"exact_date", "exact_datetime", "time_unspecified"}
+
+    if (
+        first.get("date_type") == "date_range"
+        and isinstance(first.get("start_iso"), str)
+        and isinstance(first.get("end_iso"), str)
+        and second.get("date_type") in single_types
+    ):
+        return range_end_value(first), second
+
+    if (
+        second.get("date_type") == "date_range"
+        and isinstance(second.get("start_iso"), str)
+        and isinstance(second.get("end_iso"), str)
+        and first.get("date_type") in single_types
+    ):
+        return first, range_end_value(second)
+
+    return first, second

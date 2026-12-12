@@ -265,6 +265,9 @@ def test_reclassification_preserves_verified_endpoint_for_same_obligation():
     ("ambiguous", (), [], "DATE_UNRESOLVED"),
     ("none", (), [], "NO_DUE_DATE"),
     ("exact", ("match",), ["DL-001"], "VERIFIED_DUE_DATE_RETAINED"),
+    ("range", ("match",), ["DL-001"], "VERIFIED_DEADLINE_LINKED"),
+    ("range", ("different",), [], "DIFFERENT_OBLIGATION"),
+    ("range", ("mismatch",), [], "DATE_MISMATCH"),
     ("exact", ("different",), [], "DIFFERENT_OBLIGATION"),
     ("exact", ("mismatch",), [], "DATE_MISMATCH"),
     ("exact", ("unresolved",), [], "DATE_UNRESOLVED"),
@@ -282,6 +285,8 @@ def test_final_action_deadline_combinations_are_idempotent(due_kind, deadline_sp
     fields = {field: [] for field in FIELDS}
     trace = {"ACT-001": 0}
     due = exact_date("2026-12-15") if due_kind != "none" else None
+    if due_kind == "range":
+        due.update(date_type="date_range", start_iso="2026-12-01")
     if due_kind == "ambiguous":
         due.update(date_type="ambiguous", start_iso=None, end_iso=None, precision="unknown")
     for i, spec in enumerate(deadline_specs, 1):
@@ -307,7 +312,10 @@ def test_final_action_deadline_combinations_are_idempotent(due_kind, deadline_sp
         _resolve_action_deadlines(result, paragraphs, trace)
     action, = fields["required_actions"]
     assert action["normalized_value"]["dependency_item_ids"] == expected_ids
-    assert action["normalized_value"]["due_date"] == (due if expected_ids else None)
+    expected_due = due if expected_ids else None
+    if due_kind == "range" and expected_ids:
+        expected_due = exact_date("2026-12-15")
+    assert action["normalized_value"]["due_date"] == expected_due
     assert action["evidence_quote"] == quote
     assert decision in caplog.text and quote not in caplog.text
     snapshot = deepcopy(result)
@@ -1522,3 +1530,43 @@ def test_lint_diagnostic_uses_rule_id_and_item_position():
     assert (diagnostic.lint_rule_id, diagnostic.field, diagnostic.item_index) == (
         "DUPLICATE_ITEM_ID", "final_deadlines", 1,
     )
+
+
+@pytest.mark.parametrize("same_obligation", [True, False])
+def test_verified_range_action_keeps_deadline_dependency(same_obligation):
+    quote = "신청 기간: 2026년 12월 1일 ~ 12월 15일"
+    other = "추천서 제출 마감: 2026년 12월 15일"
+
+    doc = adapted_document(quote, other).document_input
+    period = next(
+        candidate["normalized_value"]
+        for candidate in doc["date_candidates"]
+        if candidate["normalized_value"]
+        and candidate["normalized_value"]["date_type"] == "date_range"
+    )
+
+    deadline = present_date(
+        0 if same_obligation else 1,
+        quote if same_obligation else other,
+        "2026-12-15",
+    )
+
+    raw = intermediate("final_deadlines", [deadline])
+    raw["fields"]["required_actions"] = [
+        due_action(0, quote, deepcopy(period))
+    ]
+
+    result = merge_extraction(raw, doc).result
+    action, = result["fields"]["required_actions"]
+    value = action["normalized_value"]
+
+    if same_obligation:
+        assert value["dependency_item_ids"] == ["DL-001"]
+        assert value["due_date"] is not None
+        assert value["due_date"]["end_iso"] == "2026-12-15"
+    else:
+        assert value["dependency_item_ids"] == []
+        assert value["due_date"] is None
+        assert action["review_required"]
+
+    validate_cross_field_consistency(result)

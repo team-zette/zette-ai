@@ -1,3 +1,5 @@
+import pytest
+
 from time import perf_counter
 
 from PIL import Image, ImageDraw
@@ -80,3 +82,148 @@ def test_colored_link_uses_local_english_profile_and_keeps_surrounding_text():
         assert lines[0] == original
         assert lines[1].text == "www.example.org"
         assert lines[1].bbox == (420, 534, 571, 557)
+
+
+def test_activity_recovery_preserves_mandatory_suffix():
+    with Image.new("RGB", (2600, 2000), "white") as image:
+        ImageDraw.Draw(image).rectangle(
+            (100, 530, 400, 565), fill="black"
+        )
+
+        original = Line(
+            "00시간 봉사 활동 (필수), 미이수 시 탈락",
+            (105, 530, 400, 565), 65, (1, 1),
+        )
+
+        def ocr(raster, *, psm, timeout_sec):
+            return {
+                "text": ["100시간 봉사 활동"],
+                "left": [26], "top": [26],
+                "width": [295], "height": [35],
+                "conf": [90],
+            }
+
+        lines, passes = refine_large_image(
+            image, [original], ocr, perf_counter() + 3,
+            max_pixels=4_000_000, max_passes=6,
+        )
+
+        assert passes == 1
+        assert lines[0].text == (
+            "100시간 봉사 활동 (필수), 미이수 시 탈락"
+        )
+
+
+def test_activity_recovery_does_not_delete_overlapping_condition():
+    with Image.new("RGB", (2600, 2000), "white") as image:
+        ImageDraw.Draw(image).rectangle(
+            (100, 530, 400, 565), fill="black"
+        )
+
+        original = Line(
+            "00시간 봉사 활동",
+            (105, 530, 400, 565), 65, (1, 1),
+        )
+
+        condition = Line(
+            "(필수), 미이수 시 탈락",
+            (300, 530, 390, 565), 92, (1, 2),
+        )
+
+        def ocr(raster, *, psm, timeout_sec):
+            return {
+                "text": ["100시간 봉사 활동"],
+                "left": [26], "top": [26],
+                "width": [295], "height": [35],
+                "conf": [90],
+            }
+
+        lines, passes = refine_large_image(
+            image, [original, condition],
+            ocr, perf_counter() + 3,
+            max_pixels=4_000_000, max_passes=6,
+        )
+
+        assert passes == 1
+        assert lines[0].text == "100시간 봉사 활동"
+        assert condition in lines
+
+
+@pytest.mark.parametrize(
+    "scenario,confidence,max_passes,expected_calls,expected_recovery",
+    [
+        ("missing", 95, 2, 1, True),
+        ("existing", 95, 2, 0, False),
+        ("blank", 95, 2, 0, False),
+        ("missing", 45, 2, 1, False),
+        ("missing", 95, 0, 0, False),
+    ],
+)
+def test_small_print_recovery(
+    scenario, confidence, max_passes,
+    expected_calls, expected_recovery,
+):
+    with Image.new("RGB", (2400, 3200), "white") as image:
+        draw = ImageDraw.Draw(image)
+
+        original = Line(
+            "지원 대상 대학생",
+            (200, 400, 900, 460),
+            95, (1, 1),
+        )
+
+        lines = [original]
+
+        if scenario != "blank":
+            for x in range(240, 1040, 40):
+                draw.rectangle(
+                    (x, 2700, x + 17, 2725),
+                    fill="black",
+                )
+
+        if scenario == "existing":
+            lines.append(Line(
+                "미제출 시 심사 대상 제외",
+                (230, 2690, 1050, 2740),
+                95, (2, 1),
+            ))
+
+        before = list(lines)
+        calls = []
+
+        def ocr(raster, *, psm, timeout_sec):
+            calls.append(psm)
+
+            assert psm == 6
+            assert timeout_sec > 0
+            assert raster.height < 200
+
+            return {
+                "text": ["미제출 시 심사 대상 제외"],
+                "left": [20],
+                "top": [20],
+                "width": [raster.width - 40],
+                "height": [raster.height - 40],
+                "conf": [confidence],
+            }
+
+        result, attempts = refine_large_image(
+            image, lines, ocr, perf_counter() + 3,
+            max_pixels=4_000_000,
+            max_passes=max_passes,
+        )
+
+        assert attempts == expected_calls
+        assert len(calls) == expected_calls
+        assert result[:len(before)] == before
+
+        if expected_recovery:
+            assert len(result) == len(before) + 1
+            recovered = result[-1]
+            assert recovered.text == "미제출 시 심사 대상 제외"
+            assert 220 <= recovered.bbox[0] < 300
+            assert 2680 <= recovered.bbox[1] <= 2730
+            assert recovered.bbox[2] <= 1100
+            assert recovered.bbox[3] <= 2760
+        else:
+            assert result == before

@@ -22,6 +22,11 @@ def labeled_date(text):
     """Return a label and range shape only when both are in a simple local expression."""
     for match in EXPRESSION.finditer(text):
         kind = schedule_label(text[:match.start()])
-        if kind and not text[match.end():].strip(" .。"):
+        suffix = text[match.end():].strip(" .。")
+        allowed_suffix = (
+            not suffix
+            or re.fullmatch(r"[（(]\s*(?:예정|잠정)\s*[）)]", suffix)
+        )
+        if kind and allowed_suffix:
             return kind, bool(match["join"] and match["right"])
     return None, False
