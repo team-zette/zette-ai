@@ -6,19 +6,24 @@ from statistics import median
 import re
 
 
+CONDITION_KIND = re.compile(r"소득분위|지원구간|평균평점|평점|학점|백분위")
+COMPLETED_CONDITION = re.compile(r"\d+(?:\.\d+)?(?:점|분위|구간)?(?:이상|이하|이내|미만|초과)")
+
+
 @dataclass(frozen=True)
 class Line:
     text: str
     bbox: tuple[int, int, int, int]
     confidence: float
     group: tuple[int, int]
+    words: tuple = ()
 
     @property
     def height(self):
         return self.bbox[3] - self.bbox[1]
 
 
-def image_lines(data: dict, width: int, height: int) -> tuple[list[Line], list[int]]:
+def image_lines(data: dict, width: int, height: int, *, preserve_word_order=False) -> tuple[list[Line], list[int]]:
     rows = defaultdict(list)
     for i, value in enumerate(data["text"]):
         text = value.strip()
@@ -32,13 +37,22 @@ def image_lines(data: dict, width: int, height: int) -> tuple[list[Line], list[i
 
     lines, cuts = [], []
     for words in rows.values():
-        words.sort(key=lambda word: word.bbox[0])
+        if not preserve_word_order:
+            words.sort(key=lambda word: word.bbox[0])
         split_gap = max(width * .035, median(word.height for word in words) * 1.8)
         chunks = [[]]
         for word in words:
-            if chunks[-1] and word.bbox[0] - chunks[-1][-1].bbox[2] > split_gap:
-                cuts.append((word.bbox[0] + chunks[-1][-1].bbox[2]) // 2)
-                chunks.append([])
+            if chunks[-1]:
+                previous = chunks[-1][-1]
+                gap = word.bbox[0] - previous.bbox[2]
+                mixed_sizes = (
+                    max(word.height, previous.height) >= 1.8 * min(word.height, previous.height)
+                    and previous.confidence < 75
+                    and re.match(r"\d+[./]", word.text)
+                )
+                if gap > split_gap or (mixed_sizes and gap > .85 * min(word.height, previous.height)):
+                    cuts.append((word.bbox[0] + previous.bbox[2]) // 2)
+                    chunks.append([])
             chunks[-1].append(word)
         for chunk in chunks:
             boxes = [word.bbox for word in chunk]
@@ -48,7 +62,7 @@ def image_lines(data: dict, width: int, height: int) -> tuple[list[Line], list[i
                 (min(b[0] for b in boxes), min(b[1] for b in boxes),
                  max(b[2] for b in boxes), max(b[3] for b in boxes)),
                 sum(word.confidence * n for word, n in zip(chunk, lengths)) / sum(lengths),
-                chunk[0].group,
+                chunk[0].group, tuple(chunk),
             ))
     return lines, cuts
 
@@ -60,7 +74,7 @@ def _intersection(a: Line, b: Line) -> tuple[int, int]:
     )
 
 
-def reconcile_lines(base: list[Line], alternate: list[Line]) -> list[Line]:
+def reconcile_lines(base: list[Line], alternate: list[Line], *, conflicts=None) -> list[Line]:
     """Keep original lines unless spatially matching text has clearer coverage."""
     replacements = defaultdict(list)
     additions = []
@@ -86,7 +100,14 @@ def reconcile_lines(base: list[Line], alternate: list[Line]) -> list[Line]:
         if (alternatives and coverage >= .50 * width
                 and sum(len(option.text) for option in alternatives) >= .6 * len(line.text)
                 and min(option.confidence for option in alternatives) >= line.confidence + 7):
-            result.extend(alternatives)
+            numbers = re.findall(r"\d+", line.text)
+            replacement_numbers = re.findall(r"\d+", " ".join(option.text for option in alternatives))
+            if numbers and replacement_numbers and numbers != replacement_numbers:
+                result.append(line)
+                if conflicts is not None and len(alternatives) == 1:
+                    conflicts.append((line, alternatives[0]))
+            else:
+                result.extend(alternatives)
         else:
             result.append(line)
     return result + additions
@@ -125,8 +146,13 @@ def reading_order(lines: list[Line], cuts: list[int], width: int) -> list[Line]:
                                             for other in opposite)
             for side, opposite in ((left, right), (right, left)) for line in side
         )
+        paired_labels = sum(
+            len(line.text) <= 12 and any(_intersection(line, value)[1] > .4 * min(line.height, value.height)
+                                         for value in right)
+            for line in left
+        )
         result.extend(left + right if len(left) >= 2 and len(right) >= 2
-                      and len(left) + len(right) == len(band) and continues else band)
+                      and len(left) + len(right) == len(band) and continues and paired_labels < 2 else band)
 
     gap_limit = line_height * 1.8
     for line in ordered:
@@ -147,10 +173,22 @@ def join_wrapped_lines(lines: list[Line]) -> list[Line]:
     blocks = []
     for previous, current in zip([None, *lines], lines):
         height = min(previous.height, current.height) if previous else 0
+        horizontal_overlap = _intersection(previous, current)[0] if previous else 0
+        old = "".join(previous.text.split()) if previous else ""
+        new = "".join(current.text.split())
+        old_kind, new_kind = CONDITION_KIND.search(old), CONDITION_KIND.search(new)
+        separate_conditions = (
+            old_kind and new_kind and old_kind.group() != new_kind.group()
+            and COMPLETED_CONDITION.search(old) and COMPLETED_CONDITION.search(new)
+        )
         if (previous and previous.group == current.group and len(previous.text) >= 18
+                and not separate_conditions
                 and abs(current.bbox[0] - previous.bbox[0]) <= height
+                and horizontal_overlap >= .6 * min(previous.bbox[2] - previous.bbox[0],
+                                                   current.bbox[2] - current.bbox[0])
                 and .55 * height <= current.bbox[1] - previous.bbox[1] <= 1.45 * height
-                and not re.match(r"\s*(?:[•*＊·ㆍ-]|\d+[.)]|[①-⑳])", current.text)):
+                and not re.match(r"\s*(?:[•*＊·ㆍ-]|\d+[.)]|[①-⑳]|(?:19|20)\d{2}[.년/-])",
+                                 current.text)):
             first = blocks[-1]
             blocks[-1] = Line(
                 first.text + "\n" + current.text,

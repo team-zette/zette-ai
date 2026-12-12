@@ -40,6 +40,12 @@ not_found 항목은 생성하지 않는다.
 
 - item_status: present | insufficient_evidence
 - paragraph_index: paragraphs의 0부터 시작하는 정수 인덱스
+  입력 문단에 input_index가 있으면 이 값은 같은 0 기반 인덱스다.
+  입력의 source_location은 페이지·절·표 문맥만 포함하거나 생략될 수 있다.
+  위치 정보 유무와 관계없이 문단 인덱스와 해당 문단의 실제 인용을 사용한다.
+  HWP에서 같은 table_index를 가진 문단은 같은 표에 속한다.
+  cell의 A1:B2 같은 범위는 실제 병합 셀이다.
+  행·열과 원문 표현이 확인되는 경우에만 조건·대체 서류·날짜의 적용 대상을 연결한다.
 - evidence_quote: 해당 문단에 실제 존재하는 연속 원문 문자열
 - source_value: 원문 값. 별도 값이 없으면 evidence_quote와 동일
 - normalized_value: present이면 객체, insufficient_evidence이면 null
@@ -154,6 +160,7 @@ required_actions:
 [4-1. 날짜 후보 사용 원칙]
 
 - paragraph_index와 원문이 일치하는 후보만 사용한다.
+  입력 후보의 input_index 및 input_indices는 후보가 연결된 문단 인덱스다.
   후보도 정답으로 단정하지 않는다.
 - 선택한 후보의 start_iso, end_iso, timezone, precision,
   상대기한 수치를 수정하거나 새로 만들지 않는다.

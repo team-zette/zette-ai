@@ -10,6 +10,7 @@ from PIL import Image
 from parser.errors import OCRError, ParserError
 from parser.deadline import parse_deadline, remaining_seconds
 from parser.image_ocr import configure_tesseract, ocr_image_data
+from parser.ocr_layout import image_lines, reading_order
 
 
 OCR_SCALE = 2
@@ -177,7 +178,30 @@ def _group_lines(
     flipped=False,
     scale=OCR_SCALE,
     page=None,
+    structured=False,
 ):
+    if structured:
+        # Reuse image layout in raster space before projecting to PDF points.
+        # Only whole raster-only pages use this path. Mixed pages retain the
+        # original OCR/native block representation for overlap checks.
+        # Korean word boxes can overlap or start left of a preceding token.
+        # Keep the recognition order within each engine line.
+        lines, cuts = image_lines(data, *image_size, preserve_word_order=True)
+        blocks = []
+        for line in reading_order(lines, cuts, image_size[0]):
+            left, top, right, bottom = line.bbox
+            if flipped:
+                width, height = image_size
+                left, top, right, bottom = width - right, height - bottom, width - left, height - top
+            bbox = pymupdf.Rect(
+                region.x0 + left / scale, region.y0 + top / scale,
+                region.x0 + right / scale, region.y0 + bottom / scale,
+            )
+            if page is not None and page.rotation:
+                bbox = bbox * page.derotation_matrix
+            blocks.append({"text": line.text, "bbox": list(bbox), "source": "ocr"})
+        return blocks
+
     lines = {}
 
     for i, text in enumerate(data["text"]):
@@ -356,6 +380,7 @@ def extract_pdf_text(
         page_state,
         psm=3,
         scale=OCR_SCALE,
+        structured=False,
     ):
         nonlocal tesseract_ready
 
@@ -369,6 +394,7 @@ def extract_pdf_text(
         )
 
         if _is_blank(image):
+            image.close()
             return []
 
         page_state["ocr_attempted"] = True
@@ -382,8 +408,8 @@ def extract_pdf_text(
             # 기존 PSM 3 호출 방식은 유지한다.
             data = invoke_ocr(image, psm=psm)
 
-            flipped_image = image.rotate(180)
-            flipped_data = invoke_ocr(flipped_image, psm=psm)
+            with image.rotate(180) as flipped_image:
+                flipped_data = invoke_ocr(flipped_image, psm=psm)
 
             flipped = (
                 _ocr_quality(flipped_data)
@@ -400,6 +426,7 @@ def extract_pdf_text(
                 flipped,
                 scale,
                 page=page,
+                structured=structured,
             )
         except OCRError as exc:
             raise OCRError(
@@ -407,6 +434,7 @@ def extract_pdf_text(
                 reason=exc.reason,
             ) from exc
         finally:
+            image.close()
             page_state["ocr_duration_seconds"] += max(0.0, perf_counter() - ocr_started)
 
     try:
@@ -488,7 +516,11 @@ def extract_pdf_text(
                     native_blocks,
                 )
 
-                if image_dominant:
+                whole_scan = not has_native_text and (image_dominant or not image_regions)
+                if whole_scan:
+                    blocks.extend(run_ocr(page, page.rect, page_state, structured=True))
+
+                elif image_dominant:
                     # 표지처럼 이미지가 중심인 페이지:
                     # 전체 페이지를 PSM 11로 분석한다.
                     try:
@@ -551,21 +583,13 @@ def extract_pdf_text(
                             ):
                                 blocks.append(ocr_block)
 
-                elif not has_native_text:
-                    blocks.extend(
-                        run_ocr(
-                            page,
-                            page.rect,
-                            page_state,
+                if not whole_scan:
+                    blocks.sort(
+                        key=lambda block: (
+                            block["bbox"][1],
+                            block["bbox"][0],
                         )
                     )
-
-                blocks.sort(
-                    key=lambda block: (
-                        block["bbox"][1],
-                        block["bbox"][0],
-                    )
-                )
 
                 page_result = {
                     "page": page_number,
@@ -590,8 +614,8 @@ def extract_pdf_text(
                     ),
                 }
 
-                if image_dominant:
-                    page_result["ocr_psm"] = 11
+                if whole_scan or image_dominant:
+                    page_result["ocr_psm"] = 3 if whole_scan else 11
 
                 if warnings:
                     page_result["ocr_warnings"] = warnings

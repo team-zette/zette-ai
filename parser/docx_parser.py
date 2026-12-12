@@ -2,6 +2,7 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from docx import Document
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.ns import qn
 from lxml import etree
@@ -9,10 +10,79 @@ from lxml import etree
 from parser.errors import ParserError
 
 
+_TEXTBOX = qn("w:txbxContent")
+_ALTERNATE = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
+_SDT = qn("w:sdt")
+_SDT_CONTENT = qn("w:sdtContent")
+_HIDDEN = {_ALTERNATE, qn("w:del"), qn("w:moveFrom")}
+
+
+def _children(container):
+    """Traverse the displayed contents of block-level content controls."""
+    for child in container:
+        if child.tag == _SDT:
+            content = child.find(_SDT_CONTENT)
+            if content is not None:
+                yield from _children(content)
+        else:
+            yield child
+
+
+def _visible_nodes(container, *, stop):
+    pending = list(reversed(container))
+    while pending:
+        node = pending.pop()
+        if node.tag in _HIDDEN:
+            # Skip revision deletions and unselected compatibility branches.
+            continue
+        if node.tag == _SDT:
+            content = node.find(_SDT_CONTENT)
+            if content is not None:
+                pending.extend(reversed(content))
+            continue
+        yield node
+        if node.tag != stop:
+            pending.extend(reversed(node))
+
+
+def _paragraph_content(container):
+    """Visit textboxes at their XML anchor, without merging their lines into host text."""
+    for child in _children(container):
+        yield child
+        if child.tag != qn("w:p"):
+            continue
+        for node in _visible_nodes(child, stop=_TEXTBOX):
+            if node.tag == _TEXTBOX:
+                yield from _paragraph_content(node)
+
+
+def _story_parts(document):
+    """Read each explicitly referenced internal part once, including across sections."""
+    part = document.part
+    yield None, document.element.body
+    seen = set()
+    reference_types = {qn("w:headerReference"): ("header", RT.HEADER),
+                       qn("w:footerReference"): ("footer", RT.FOOTER)}
+    roots = {"header": qn("w:hdr"), "footer": qn("w:ftr")}
+    for properties in document.element.body.xpath("./w:sectPr | ./w:p/w:pPr/w:sectPr"):
+        for reference in properties:
+            if reference.tag not in reference_types:
+                continue
+            kind, relationship_type = reference_types[reference.tag]
+            rel = part.rels.get(reference.get(qn("r:id")))
+            if rel is None or rel.is_external or rel.reltype != relationship_type:
+                continue
+            target = rel.target_part
+            if target.partname in seen or getattr(getattr(target, "element", None), "tag", None) != roots[kind]:
+                continue
+            seen.add(target.partname)
+            yield str(target.partname), target.element
+
+
 def _get_text(paragraph, *, strip: bool = True) -> str:
     """w:p 요소에서 텍스트를 추출하고 탭과 줄바꿈을 유지한다."""
     parts = []
-    for node in paragraph.iter():
+    for node in _visible_nodes(paragraph, stop=_TEXTBOX):
         if node.tag == qn("w:t"):
             parts.append(node.text or "")
         elif (
@@ -45,10 +115,10 @@ def _extract_row(row, location_prefix: str, row_index: int, blocks: list) -> Non
             emitted += 1
         segment.clear()
 
-    for cell_index, cell in enumerate(row.findall(qn("w:tc")), start=1):
+    for cell_index, cell in enumerate((node for node in _children(row) if node.tag == qn("w:tc")), start=1):
         texts = []
         nested_count = 0
-        for child in cell.iterchildren():
+        for child in _paragraph_content(cell):
             if child.tag == qn("w:p"):
                 text = _get_text(child)
                 if text:
@@ -70,7 +140,7 @@ def _extract_row(row, location_prefix: str, row_index: int, blocks: list) -> Non
 
 def _extract_table(table, location_prefix: str, blocks: list) -> None:
     """표의 행을 순서대로 처리하고 중첩 표는 재귀적으로 추출한다."""
-    for row_index, row in enumerate(table.findall(qn("w:tr")), start=1):
+    for row_index, row in enumerate((node for node in _children(table) if node.tag == qn("w:tr")), start=1):
         _extract_row(row, location_prefix, row_index, blocks)
 
 
@@ -100,10 +170,22 @@ def extract_docx_text(file_path: str) -> dict:
             reason="FILE_READ_ERROR",
         ) from exc
 
+    stories = list(_story_parts(document))
     blocks = []
+    for section, root in stories:
+        _extract_blocks(root, section, blocks)
+    return {
+        "text": "\n".join(block["text"] for block in blocks),
+        "blocks": blocks,
+        "structure_nodes": _structure_nodes(document, stories),
+    }
+
+
+def _extract_blocks(root, section, blocks):
     paragraph_index = 0
     table_index = 0
-    for element in document.element.body.iterchildren():
+    prefix = "" if section is None else f"{section}/"
+    for element in _paragraph_content(root):
         if element.tag == qn("w:p"):
             paragraph_index += 1
             text = _get_text(element)
@@ -111,17 +193,12 @@ def extract_docx_text(file_path: str) -> dict:
                 blocks.append({
                     "type": "paragraph",
                     "text": text,
-                    "location": f"paragraph_{paragraph_index}",
+                    "location": f"{prefix}paragraph_{paragraph_index}",
                 })
         elif element.tag == qn("w:tbl"):
             table_index += 1
-            _extract_table(element, f"table_{table_index}", blocks)
+            _extract_table(element, f"{prefix}table_{table_index}", blocks)
 
-    return {
-        "text": "\n".join(block["text"] for block in blocks),
-        "blocks": blocks,
-        "structure_nodes": _structure_nodes(document),
-    }
 
 
 def _outline_level(paragraph, document):
@@ -143,6 +220,14 @@ def _outline_level(paragraph, document):
     return None
 
 
+def _has_cell_content(cell):
+    return any(
+        child.tag == qn("w:tbl") or
+        (child.tag == qn("w:p") and _get_text(child, strip=False))
+        for child in _paragraph_content(cell)
+    )
+
+
 def _table_cells(table):
     """XML 격자·병합을 확인한다. 불완전한 표는 텍스트를 남기고 격자를 낮춘다."""
     entries = []
@@ -160,12 +245,12 @@ def _table_cells(table):
             valid = False
             return default
 
-    for row_index, row in enumerate(table.findall(qn("w:tr"))):
+    for row_index, row in enumerate((node for node in _children(table) if node.tag == qn("w:tr"))):
         before = row.find(qn("w:trPr") + "/" + qn("w:gridBefore"))
         after = row.find(qn("w:trPr") + "/" + qn("w:gridAfter"))
         column = integer(before, 0)
         next_active = {}
-        for cell in row.findall(qn("w:tc")):
+        for cell in (node for node in _children(row) if node.tag == qn("w:tc")):
             span = cell.find(qn("w:tcPr") + "/" + qn("w:gridSpan"))
             width = integer(span, 1)
             merge = cell.find(qn("w:tcPr") + "/" + qn("w:vMerge"))
@@ -184,11 +269,7 @@ def _table_cells(table):
                     next_active[key] = entry
                 elif value == "continue" and key in active:
                     # 실제 내용이 있는 continuation은 병합으로 숨기지 않는다.
-                    has_content = any(
-                        _get_text(p, strip=False)
-                        for p in cell.findall(qn("w:p"))
-                    ) or cell.find(qn("w:tbl")) is not None
-                    if has_content:
+                    if _has_cell_content(cell):
                         valid = False
                     else:
                         anchor = active[key]
@@ -209,12 +290,12 @@ def _table_cells(table):
     return [entry for entry in entries if not entry["covered"]]
 
 
-def _structure_nodes(document) -> list[dict]:
+def _structure_nodes(document, stories) -> list[dict]:
     nodes = []
     paragraph_numbers = {node: index for index, node in enumerate(
-        document.element.body.iter(qn("w:p")))}
+        (p for _, root in stories for p in root.iter(qn("w:p"))))}
     table_numbers = {node: index for index, node in enumerate(
-        document.element.body.iter(qn("w:tbl")))}
+        (t for _, root in stories for t in root.iter(qn("w:tbl"))))}
 
     def add(kind, parent, text=None, **metadata):
         node = {"ref": f"node_{len(nodes)}", "parent_ref": parent,
@@ -222,24 +303,24 @@ def _structure_nodes(document) -> list[dict]:
         nodes.append(node)
         return node
 
-    def walk(container, parent=None, table_number=None):
-        for child in container.iterchildren():
+    def walk(container, section, parent=None, table_number=None):
+        for child in _paragraph_content(container):
             if child.tag == qn("w:p"):
                 level = _outline_level(child, document)
                 add("heading" if level else "paragraph", parent,
                     _get_text(child, strip=False), heading_level=level,
-                    paragraph_index=paragraph_numbers[child], table_index=table_number)
+                    paragraph_index=paragraph_numbers[child], table_index=table_number,
+                    section=section)
             elif child.tag == qn("w:tbl"):
                 number = table_numbers[child]
-                table = add("table", parent, table_index=number)
+                table = add("table", parent, table_index=number, section=section)
                 for entry in _table_cells(child):
                     cell = entry["xml"]
-                    empty = (cell.find(qn("w:tbl")) is None and
-                             all(not _get_text(p, strip=False)
-                                 for p in cell.findall(qn("w:p"))))
+                    empty = not _has_cell_content(cell)
                     node = add("cell", table["ref"], "" if empty else None,
-                               table_index=number, grid=entry["grid"])
+                               table_index=number, grid=entry["grid"], section=section)
                     if not empty:
-                        walk(cell, node["ref"], number)
-    walk(document.element.body)
+                        walk(cell, section, node["ref"], number)
+    for section, root in stories:
+        walk(root, section)
     return nodes

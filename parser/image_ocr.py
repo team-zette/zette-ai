@@ -8,7 +8,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pytesseract import Output
 
 from parser.errors import OCRError, OCRNoTextError, ParserError, ParserTimeoutError
-from parser.ocr_layout import image_lines, join_wrapped_lines, reading_order, reconcile_lines
+from parser.ocr_layout import _intersection, image_lines, join_wrapped_lines, reading_order, reconcile_lines
+from parser.ocr_regions import choose_region_line, read_region, select_regions
 
 OCR_LANG = "kor+eng"
 MAX_CONTRAST_PASS_PIXELS = 4_000_000
@@ -161,21 +162,47 @@ def extract_image_text(
         data = ocr_image_data(image, timeout_sec=timeout_sec)
     lines, cuts = image_lines(data, *image.size)
     pass_count = 1
-    if (len(lines) >= 8 and len(cuts) >= 2 and image.width * image.height <= MAX_CONTRAST_PASS_PIXELS
-            and _has_colored_regions(image)):
-        available = remaining_seconds(deadline, return_margin_sec=return_margin_sec)
-        if available is None or available >= CONTRAST_PASS_SECONDS + 1:
+    conflicts = []
+    available = remaining_seconds(deadline, return_margin_sec=return_margin_sec)
+    if image.width * image.height <= MAX_CONTRAST_PASS_PIXELS and (
+        available is None or available >= CONTRAST_PASS_SECONDS + 1
+    ):
+        supplemental_deadline = perf_counter() + CONTRAST_PASS_SECONDS
+        regions = select_regions(image, lines)
+        for region in regions:
+            remaining = remaining_seconds(deadline, return_margin_sec=return_margin_sec)
+            budget = supplemental_deadline - perf_counter()
+            if remaining is not None:
+                budget = min(budget, remaining - 1)
+            if budget <= 0:
+                break
+            pass_count += 1
+            try:
+                alternatives = read_region(image, region, ocr_image_data, budget)
+            except (OCRError, ParserTimeoutError):
+                continue
+            if region.kind == "header":
+                lines.extend(line for line in alternatives if line.confidence >= 85
+                             and not any(all(_intersection(line, existing)) for existing in lines))
+                continue
+            original = lines[region.index]
+            chosen, conflict = choose_region_line(original, alternatives, region.kind)
+            lines[region.index] = chosen
+            if conflict is not None:
+                conflicts.append((chosen, conflict))
+        budget = supplemental_deadline - perf_counter()
+        if budget > 0 and not regions and len(lines) >= 8 and len(cuts) >= 2 and _has_colored_regions(image):
             pass_count += 1
             # This profile separates dark type from colored backgrounds without
             # resizing or moving the raster, so all boxes stay in original pixels.
             with ImageOps.grayscale(image).point(lambda value: 0 if value < 110 else 255) as contrast:
                 try:
-                    alternate = ocr_image_data(contrast, psm=12, timeout_sec=CONTRAST_PASS_SECONDS)
+                    alternate = ocr_image_data(contrast, psm=12, timeout_sec=budget)
                 except (OCRError, ParserTimeoutError):
                     pass  # The original pass is usable. The overall deadline still applies.
                 else:
                     supplemental, _ = image_lines(alternate, *image.size)
-                    lines = reconcile_lines(lines, supplemental)
+                    lines = reconcile_lines(lines, supplemental, conflicts=conflicts)
     remaining_seconds(deadline, return_margin_sec=return_margin_sec)
     lines = join_wrapped_lines(reading_order(lines, cuts, image.width))
     blocks = [{"text": line.text, "bbox": list(line.bbox), "confidence": line.confidence} for line in lines]
@@ -188,6 +215,15 @@ def extract_image_text(
             "이미지 품질이나 문서 내용을 확인해 주세요."
         )
 
+    warnings = []
+    for original, alternative in conflicts:
+        index = next((i for i, line in enumerate(lines) if original.text in line.text
+                      and all(_intersection(original, line))), None)
+        if index is not None:
+            warnings.append({
+                "type": "NUMERIC_CONFLICT", "source_refs": [f"result.blocks[{index}]"],
+                "native_text": original.text, "ocr_text": alternative.text,
+            })
     return {
         "page": 1,
         "coordinate_system": {
@@ -198,6 +234,7 @@ def extract_image_text(
         "blocks": blocks,
         "ocr_duration_ms": ocr_duration_ms,
         "ocr_pass_count": pass_count,
+        **({"ocr_warnings": warnings} if warnings else {}),
         "ocr_low_quality": bool(lines) and (
             sum(line.confidence < 65 for line in lines) >= .25 * len(lines)
             or sum(line.confidence * len(line.text) for line in lines)

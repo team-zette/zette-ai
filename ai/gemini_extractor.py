@@ -30,6 +30,7 @@ from ai.extraction_validator import (
     validate_cross_field_consistency,
     validate_grounding,
 )
+from ai.gemini_input import serialize_gemini_input
 from extraction.input_adapter import (
     ExtractionInputAdapterResult,
     restore_extraction_sources,
@@ -993,10 +994,7 @@ def extract_information_with_metadata(
     # 프롬프트 중복 결합 제거
     full_instruction = system_instruction
 
-    contents = json.dumps(
-        document_input,
-        ensure_ascii=False,
-    )
+    contents = serialize_gemini_input(document_input, adapted=source_adapter is not None)
 
     api_calls = 0
     usage_totals = {}
