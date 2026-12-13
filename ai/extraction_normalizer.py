@@ -933,6 +933,8 @@ def _complete_documents_from_actions(
     requiredness는 서류명이 나오는 절이 제출 의무를 긍정하면 required,
     판단할 수 없으면 unknown이다. 의무를 부정하는 절이면 보완하지 않는다.
     """
+    from ai.source_qualifiers import submission_form_context
+
     fields = output["fields"]
     existing = [
         item for item in fields["required_documents"]
@@ -974,6 +976,17 @@ def _complete_documents_from_actions(
             paragraph_index = _paragraph_of(action, paragraphs)
         if paragraph_index is None:
             continue
+        context = submission_form_context(paragraphs, paragraph_index, action.get("evidence_quote"))
+        if context is not None and name == context[0]:
+            form_index, form_name = context[1]
+            matches = [
+                item for item in existing
+                if item["item_status"] == "present"
+                and (item.get("normalized_value") or {}).get("name") == form_name
+                and _paragraph_of(item, paragraphs, source_trace) == form_index
+            ]
+            if len(matches) == 1:
+                continue
         paragraph_text = (
             paragraphs[paragraph_index]["text"]
             if isinstance(paragraph_index, int) and 0 <= paragraph_index < len(paragraphs)
@@ -2377,6 +2390,13 @@ def normalize_extraction(
         date_candidates=document_input.get("date_candidates", []),
     )
     _resolve_action_deadlines(output, paragraphs, source_trace, document_input.get("date_candidates", []))
+    from ai.source_qualifiers import _FORM_SUBMIT
+
+    for item in output["fields"]["required_actions"]:
+        value = item.get("normalized_value")
+        match = _FORM_SUBMIT.fullmatch(item.get("evidence_quote") or "")
+        if match and isinstance(value, dict) and value.get("action") == f"{match['alias']} 제출":
+            value["action"] = f"{match['alias']} 작성 후 제출"
 
     for field in ("periods", "final_deadlines"):
         for item in output["fields"][field]:

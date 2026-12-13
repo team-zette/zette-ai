@@ -86,6 +86,44 @@ def adapted_document(*texts: str):
     return adapted
 
 
+@pytest.mark.parametrize("boundary, second_form, should_link", [
+    ((), (), True),
+    (("□ 추가 모집",), (), False),
+    ((), ("② 예비 참여 신청서",), False),
+    ((), ("② 별도 선발 지원서",), False),
+])
+def test_submission_alias_requires_unique_form_in_same_intake(boundary, second_form, should_link):
+    name = "사업 참여 신청서"
+    signing = "※ 본인 및 보호자의 서명 후 사진 파일로 신청서에 첨부하거나 서명된 원본의 스캔본을 제출하세요."
+    submit = "2. 신청서 작성 후 담당자 이메일로 제출"
+    filename = '- 제출 시, 파일명은 "[이름] 사업 참여"'
+    texts = ("□ 신청방법", "1. 사업 참여 신청서 일체 작성", f"① {name}",
+             *second_form, signing, *boundary, submit, filename)
+    adapted = adapted_document(*texts)
+    form = {"item_status": "present", "paragraph_index": 2, "source_value": name,
+            "evidence_quote": texts[2], "normalized_value": {"name": name, "requiredness": "required",
+                                                            "accepted_formats": ["hwp", "pdf"]}}
+    action = {"item_status": "present", "paragraph_index": texts.index(submit), "source_value": submit,
+              "evidence_quote": submit, "normalized_value": {"action": "신청서 제출", "mandatory": True,
+                                                            "timing_relation": "unknown"}}
+    intermediate = {"fields": {**{field: [] for field in FIELDS},
+                               "required_documents": [form], "required_actions": [action]}}
+    merged = merge_extraction(intermediate, adapted.document_input)
+    fields = merged.result["fields"]
+    assert len(fields["required_documents"]) == (1 if should_link else 2)
+    value = fields["required_documents"][0]["normalized_value"]
+    assert value["accepted_formats"] == ["hwp", "pdf"]
+    assert fields["required_actions"][0]["normalized_value"]["action"] == "신청서 작성 후 제출"
+    if should_link:
+        assert value["condition"] == f"{signing}\n{filename}"
+        assert fields["required_actions"][1]["normalized_value"]["action"] == "본인 및 보호자의 서명"
+        assert fields["required_actions"][1]["evidence_quote"] == signing
+        assert len(merged.merge_trace["document_qualifier_sources"]) == 2
+    else:
+        assert value["condition"] is None
+        assert len(fields["required_actions"]) == 1
+
+
 def exact_date(value: str) -> dict:
     return {
         "date_type": "exact_date",
