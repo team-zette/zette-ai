@@ -26,7 +26,7 @@ from ai.schedule_context import (
     obligation_key,
     referenced_paragraphs,
 )
-from ai.text_utils import contains_text, locate_text, resolve_evidence_quote
+from ai.text_utils import EvidenceMatch, contains_text, locate_text, resolve_evidence_quote
 from ai.date_value_utils import canonical_iso, iso_equal, range_end_value, deadline_boundary_pair
 from ai.schedule_title import schedule_title
 from extraction.merge_policy import DateCandidatePolicy
@@ -1843,6 +1843,39 @@ def _needs_image_gpa_review(field: str, location: dict, value: dict, quote: str)
     return not re.search(rf"{prefix}\s*{score}|{score}{scale}\s*(?:점\s*)?{suffix}", quote)
 
 
+def _recover_navigation_action(
+    paragraphs: list[dict], index: int, quote: str, action: str,
+) -> EvidenceMatch | None:
+    """Find the complete, explicit continuation of a verified navigation path."""
+    paragraph = paragraphs[index]
+    current = paragraph["text"]
+    start = current.find(quote)
+    suffix = current[start + len(quote):].strip() if start >= 0 else ""
+    candidate_index = index
+    if not suffix:
+        candidate_index = index + 1
+        if candidate_index == len(paragraphs):
+            return None
+        following = paragraphs[candidate_index]
+        location, next_location = paragraph["source_location"], following["source_location"]
+        if location.get("locator_type") != "pdf_text" or location.get("page") is None or any(
+            location.get(key) != next_location.get(key)
+            for key in ("locator_type", "page", "section", "table_index", "cell")
+        ):
+            return None
+        suffix = following["text"].strip()
+
+    continuation = re.fullmatch(r"에서\s*[,，]?\s*(.+?)[.。]?", suffix, re.DOTALL)
+    if continuation is None:
+        return None
+    text = continuation.group(1).strip()
+    if not (contains_text(text, action) and contains_text(action, text)):
+        return None
+    evidence = current[start:].strip() if candidate_index == index else suffix
+    match = resolve_evidence_quote(paragraphs, candidate_index, evidence)
+    return match if match.quote is not None and match.paragraph_index == candidate_index else None
+
+
 def normalize_extraction(
     intermediate: dict,
     document_input: dict,
@@ -2244,7 +2277,40 @@ def normalize_extraction(
 
                 # 실행사항에 포함된 마감일도 동일하게 처리
                 elif field == "required_actions":
-                    due_date = normalized.get("due_date")
+                    action = normalized["action"]
+                    if quote.count(">") >= 2 and not contains_text(quote, action):
+                        recovered = None if normalized.get("condition") else _recover_navigation_action(
+                            paragraphs, index, quote, action,
+                        )
+                        if recovered is not None and (
+                            recovered.paragraph_index == index
+                            or not _warnings_for_paragraph(document_input, recovered.paragraph_index)
+                        ):
+                            index, quote = recovered.paragraph_index, recovered.quote
+                            paragraph = paragraphs[index]
+                            source_value = locate_text(quote, action)
+                            if evidence_trace is not None:
+                                evidence_trace[f"{prefix}-{number:03d}"] = EvidenceDiagnostic(
+                                    field=field, item_index=number - 1, input_paragraph_index=index,
+                                    quote_length=len(quote), paragraph_length=len(paragraph["text"]),
+                                    normalization_applied=recovered.normalization_applied,
+                                    candidate_count=recovered.candidate_count,
+                                )
+                        else:
+                            status, normalized, source_value = "insufficient_evidence", None, None
+                            if "evidence_insufficient" not in reasons:
+                                reasons.append("evidence_insufficient")
+                            review_required = True
+                            context_note = "신청 경로와 별도로 실제 수행 행동이 원문에 명시되어 있는지 확인해야 합니다."
+                            note = f"{note} {context_note}" if note else context_note
+
+                    if normalized is not None:
+                        # Preserve the full quote; only narrow a display value that is
+                        # the same action preceded by a clause attachment.
+                        attached = re.fullmatch(r"(?:에서|으로|로)\s*[,，]\s*(.+)", source_value or "", re.DOTALL)
+                        if attached and contains_text(attached[1], action) and contains_text(action, attached[1]):
+                            source_value = locate_text(quote, action) or source_value
+                    due_date = normalized.get("due_date") if normalized is not None else None
 
                     if due_date is not None:
                         normalized["due_date"] = (

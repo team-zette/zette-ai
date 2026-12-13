@@ -7,14 +7,15 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from enum import Enum
 import json
+import re
 from time import perf_counter
 from typing import Any
 
 from ai.date_value_utils import canonical_iso
 from ai.extraction_errors import EvidenceDiagnostic, OutputValidationError
-from ai.schedule_context import input_paragraph_index, obligation_key
+from ai.schedule_context import OUTLINE_PREFIX, input_paragraph_index, notice_scopes, obligation_key, recruitment_round
 from ai.text_utils import text_ranges
-from extraction.date_rules import DateCandidate, extract_date_candidates
+from extraction.date_rules import EXPRESSION, DateCandidate, extract_date_candidates
 from preprocessing import chunk_document, clean_document, recover_chunk, recover_source
 
 
@@ -828,6 +829,55 @@ def _mark_cross_paragraph_periods(records: list[dict[str, Any]]) -> None:
             candidate["review_note"] = _append_review_note(candidate["review_note"], note)
 
 
+_INTAKE_RANGE_LABEL = re.compile(
+    r"(?:공고및|모집및)?(?:(?:서류|지원|신청)?접수(?:기간|일정)?|신청기간|모집기간)"
+)
+_MONTH_DAY = re.compile(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+
+
+def _verified_intake_years(paragraphs: list[dict]) -> dict[int, dict[int, int]]:
+    """Use only corroborating intake ranges with both calendar endpoints in common."""
+    if not any(re.search(r"['’‘]\d{2}\s*년", paragraph["text"]) for paragraph in paragraphs):
+        return {}
+    ranges = []
+    explicit: dict[tuple, set[int]] = {}
+    scopes = notice_scopes(paragraphs)
+    for index, paragraph in enumerate(paragraphs):
+        for match in EXPRESSION.finditer(paragraph["text"]):
+            if not match["right"]:
+                continue
+            label = paragraph["text"][:match.start()].rstrip().rstrip(":：")
+            label = OUTLINE_PREFIX.sub("", label)
+            if not _INTAKE_RANGE_LABEL.fullmatch(re.sub(r"\s+", "", label)):
+                continue
+            left, right = _MONTH_DAY.search(match["left"]), _MONTH_DAY.search(match["right"])
+            if left is None or right is None:
+                continue
+            edges = tuple(tuple(map(int, edge.groups())) for edge in (left, right))
+            if edges[0] > edges[1] or re.match(r"['’‘]?\d{2,4}\s*년", match["right"]):
+                continue
+            section = paragraph.get("source_location", {}).get("section")
+            if scopes[index] is None and not section:
+                continue
+            key = (scopes[index], section, recruitment_round(paragraphs, index), edges)
+            year = re.match(r"(\d{4})\s*년", match["left"])
+            short = re.match(r"['’‘](\d{2})\s*년", match["left"])
+            if year:
+                reference = extract_date_candidates(match[0], timezone_name="Asia/Seoul")
+                if len(reference) == 1 and not reference[0].review_reasons:
+                    explicit.setdefault(key, set()).add(int(year[1]))
+            elif short:
+                ranges.append((index, match.start(), key, int(short[1])))
+    verified: dict[int, dict[int, int]] = {}
+    for index, start, key, suffix in ranges:
+        years = explicit.get(key, set())
+        if len(years) == 1:
+            year = next(iter(years))
+            if year % 100 == suffix:
+                verified.setdefault(index, {})[start] = year
+    return verified
+
+
 def _date_candidate_records(
     adapted: ExtractionInputAdapterResult,
     *,
@@ -835,10 +885,13 @@ def _date_candidate_records(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """입력 단위 날짜를 원문 범위에 연결하고 원본 기준 중복만 제거한다."""
     records: list[dict[str, Any]] = []
-    for input_index, paragraph in enumerate(adapted.document_input["paragraphs"]):
+    paragraphs = adapted.document_input["paragraphs"]
+    verified_years = _verified_intake_years(paragraphs)
+    for input_index, paragraph in enumerate(paragraphs):
         for rule_candidate in extract_date_candidates(
             paragraph["text"],
             timezone_name=timezone_name,
+            verified_years=verified_years.get(input_index),
         ):
             recovery = _recover_input_selection(
                 adapted,

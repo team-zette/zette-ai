@@ -297,6 +297,34 @@ def recruitment_round(paragraphs: list, index, clause: str | None = None) -> str
     return None
 
 
+OUTLINE_PREFIX = re.compile(r"^\s*(?:[가-힣]|\d+(?:\.\d+)*)[.)]\s*")
+_SCOPE_HEADING = re.compile(r"(?:사업|프로그램|과정|전형|모집|공고|채용|안내)$")
+_NAMED_SCOPE_PREFIX = re.compile(r"^(?:사업|프로그램|전형|트랙|유형)\s+\S")
+_GENERIC_HEADING = re.compile(
+    r"(?:신청|지원|응모|접수|모집|선발|참여|사업|제출|운영|교육)?\s*"
+    r"(?:안내|기간|일정|방법|자격|서류|절차|내용|대상|요건|유의사항|참고사항)"
+)
+
+
+def notice_scopes(paragraphs: list[dict], *, include_generic: bool = False) -> list[int | None]:
+    """Track identifiable notice or program headings; leave unlabelled scope unknown."""
+    scope = None
+    scopes = []
+    for index, paragraph in enumerate(paragraphs):
+        text = OUTLINE_PREFIX.sub("", paragraph["text"].strip())
+        title = text.strip(" []【】『』〈〉《》")
+        generic = _GENERIC_HEADING.fullmatch(title)
+        if (title and len(title) <= HEADING_MAX_LENGTH and not re.search(r"[:：]", title)
+                and not DATE_PATTERN.search(title) and not SENTENCE_END.search(title)
+                and ((include_generic and generic) or (not generic and (
+                    _SCOPE_HEADING.search(title) or _NAMED_SCOPE_PREFIX.match(title)
+                    or is_round_heading(title)
+                )))):
+            scope = index
+        scopes.append(scope)
+    return scopes
+
+
 def obligation_key(paragraphs: list, index, date_text: str | None = None) -> tuple | None:
     """(섹션, 모집 차수, 날짜를 지운 절)을 같은 제출 의무의 식별 키로 사용한다.
 
