@@ -8,8 +8,9 @@ from datetime import date, datetime, timedelta, timezone
 
 
 SPACE = r"[ \t]*"
+SHORT_YEAR = r"['’‘][0-9]{2}"
 DAY = (
-    rf"(?:[0-9]{{4}}{SPACE}년{SPACE}[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
+    rf"(?:(?:[0-9]{{4}}|{SHORT_YEAR}){SPACE}년{SPACE}[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
     rf"|[0-9]{{4}}[-./]{SPACE}[0-9]{{1,2}}[-./]{SPACE}[0-9]{{1,2}}\.?"
     rf"|[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
     rf"|[0-9]{{1,2}}\.{SPACE}[0-9]{{1,2}}\.?"
@@ -86,15 +87,20 @@ def _value(kind: str, start: str | None = None, end: str | None = None,
     }
 
 
-def _point(text: str, zone: str | None, *, range_year: int | None = None) -> tuple[str | None, str, str | None]:
+def _point(text: str, zone: str | None, *, range_year: int | None = None,
+           verified_year: int | None = None) -> tuple[str | None, str, str | None]:
     """완전 날짜 또는 동일 범위에서 연도만 생략된 종료점을 정규화한다."""
     full = re.fullmatch(
-        rf"(?P<day>[0-9]{{4}}{SPACE}년{SPACE}[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
+        rf"(?P<day>(?:[0-9]{{4}}|{SHORT_YEAR}){SPACE}년{SPACE}[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일"
         rf"|[0-9]{{4}}[-./]{SPACE}[0-9]{{1,2}}[-./]{SPACE}[0-9]{{1,2}}\.?)"
         rf"{WEEKDAY}(?P<time>{TIME})?", text,
     )
     if full is not None:
         year, month, day = map(int, re.findall(r"[0-9]+", full["day"]))
+        if full["day"][0] in "'’‘":
+            if verified_year is None or verified_year % 100 != year:
+                return None, "unknown", "축약 연도를 확정할 같은 신청 일정의 명시적 연도 근거가 부족한 날짜 표현"
+            year = verified_year
     else:
         full = re.fullmatch(
             rf"(?P<day>[0-9]{{1,2}}{SPACE}월{SPACE}[0-9]{{1,2}}{SPACE}일|[0-9]{{1,2}}\.{SPACE}[0-9]{{1,2}}\.?)"
@@ -130,7 +136,8 @@ def _point(text: str, zone: str | None, *, range_year: int | None = None) -> tup
         return None, "unknown", "달력 날짜 또는 시각 범위 오류"
 
 
-def extract_date_candidates(text: str, *, timezone_name: str | None = None
+def extract_date_candidates(text: str, *, timezone_name: str | None = None,
+                            verified_years: dict[int, int] | None = None
                             ) -> list[DateCandidate]:
     """지원 표현을 원문 순으로 반환한다. 빈 목록은 정보 부재 판정이 아니다.
 
@@ -169,11 +176,15 @@ def extract_date_candidates(text: str, *, timezone_name: str | None = None
             continue
         if IDENTIFIER_PREFIX.search(text[:match.start()]):
             continue
-        left, left_precision, left_error = _point(match["left"], timezone_name)
+        verified_year = (verified_years or {}).get(match.start())
+        left, left_precision, left_error = _point(
+            match["left"], timezone_name, verified_year=verified_year,
+        )
         right, right_precision, right_error = (None, "unknown", None)
         if match["right"]:
             right, right_precision, right_error = _point(
                 match["right"], timezone_name, range_year=int(left[:4]) if left else None,
+                verified_year=verified_year,
             )
         error = left_error or right_error
         tail = text[match.end():]
@@ -213,6 +224,9 @@ def extract_date_candidates(text: str, *, timezone_name: str | None = None
                 precision = "minute" if "minute" in (left_precision, right_precision) else "date"
                 value = _value("date_range", left, right, precision,
                                timezone_name if precision == "minute" else None)
+                if verified_year is not None and left_precision != right_precision:
+                    reasons = ["date_incomplete"]
+                    error = "기간의 한쪽 경계에 시각이 명시되지 않아 원문 날짜만 유지함."
         elif match["join"] or match["until"]:
             start, end = (None, left) if match["until"] and not match["join"] else (left, None)
             value = _value("open_ended", start, end, left_precision,

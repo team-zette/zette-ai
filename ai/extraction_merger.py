@@ -11,6 +11,8 @@ from ai.extraction_errors import EvidenceDiagnostic, ExtractionInputError, Outpu
 from ai.date_value_utils import iso_equal, range_end_value
 from ai.extraction_normalizer import FIELDS, normalize_extraction
 from ai.extraction_validator import validate_cross_field_consistency, validate_grounding
+from ai.omission_detection import flag_uncovered_eligibility_restrictions
+from ai.source_qualifiers import preserve_source_qualifiers
 from ai.schedule_context import obligation_key, referenced_paragraphs
 from ai.text_utils import contains_text, resolve_evidence_quote
 from extraction.merge_policy import DateCandidatePolicy, MergeDecisionCode
@@ -561,14 +563,29 @@ def _prepare_review_first(
             if matching:
                 if postmark:
                     gemini_value["notes"] = postmark
+                def mixed_range(candidate):
+                    value = candidate.get("normalized_value") or {}
+                    edges = (value.get("start_iso"), value.get("end_iso"))
+                    return (value.get("date_type") == "date_range"
+                            and all(isinstance(edge, str) for edge in edges)
+                            and ("T" in edges[0]) != ("T" in edges[1]))
+
+                incomplete_range = any(mixed_range(candidate) for candidate in matching)
                 candidate_reasons = list(
                     dict.fromkeys(
                         reason
                         for candidate in matching
                         for reason in candidate.get("review_reasons", [])
                         if isinstance(reason, str)
+                        and not (field_name == "final_deadlines" and mixed_range(candidate)
+                                 and reason == "date_incomplete"
+                                 and gemini_value.get("date_type") == "exact_datetime")
                     )
                 )
+                if field_name == "periods" and incomplete_range:
+                    for reason in ("date_incomplete", "normalization_uncertain"):
+                        if reason not in candidate_reasons:
+                            candidate_reasons.append(reason)
                 candidate_notes = " ".join(
                     dict.fromkeys(
                         note
@@ -595,7 +612,9 @@ def _prepare_review_first(
                 ))
                 _add_review(
                     raw,
-                    ["normalization_uncertain"],
+                    list(dict.fromkeys(["normalization_uncertain", *(
+                        reason for candidate in located for reason in candidate.get("review_reasons", [])
+                    )])),
                     "같은 원문 표현의 규칙 후보와 Gemini 정규화가 달라 어느 값도 선택하지 않음."
                     + (f" {candidate_notes}" if candidate_notes else ""),
                 )
@@ -996,6 +1015,14 @@ def merge_extraction(
     )
     _complete_explicit_application_steps(prepared, document_input)
     fields = prepared.get("fields")
+    repeated_restrictions = (
+        flag_uncovered_eligibility_restrictions(fields, document_input.get("paragraphs", []))
+        if isinstance(fields, dict) else []
+    )
+    qualifier_sources = (
+        preserve_source_qualifiers(fields, document_input.get("paragraphs", []))
+        if isinstance(fields, dict) else []
+    )
     deadlines = fields.get("final_deadlines") if isinstance(fields, dict) else None
     if isinstance(deadlines, list):
         # Collapse exact copies before final IDs and references are allocated.
@@ -1032,6 +1059,8 @@ def merge_extraction(
             "date_candidate_policy": DateCandidatePolicy.REVIEW_FIRST.value,
             "validation": "performed" if validate_result else "deferred",
             "records": _trace_records(intermediate, result, document_input),
+            **({"repeated_eligibility_sources": repeated_restrictions} if repeated_restrictions else {}),
+            **({"document_qualifier_sources": qualifier_sources} if qualifier_sources else {}),
         },
         source_trace=source_trace,
 
