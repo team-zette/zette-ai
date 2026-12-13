@@ -15,6 +15,56 @@ _DOCUMENT_LIST_HEADING = re.compile(r"^(?:\d+(?:\.\d+)*[.)]\s*|[*※•-]\s*)?[^
 _LIST_CONNECTOR = re.compile(r",|，|·|또는|혹은|중\s*(?:택|하나)")
 _SUBMISSION_TAIL = re.compile(r"(?:제출|첨부|업로드)\s*(?:필수|가능|해야\s*함)?\s*\)[.!。]?\s*$")
 _DOCUMENT_NAME = r"(?:증명서|확인서|추천서|신청서|동의서|증빙서류|서류)"
+_FORM_SUBMIT = re.compile(
+    r"^\s*(?:(?P<step>\d+)[.)]\s*)?(?P<alias>신청서|지원서|응모서)\s*(?:를)?\s*작성\s*후\s+"
+    r"(?:(?:담당자\s+)?이메일(?:\([^()\n]+\))?\s*(?:으로|로)\s*)?제출[.!。]?\s*$"
+)
+_FORM_LIST_ROW = re.compile(r"^\s*[①-⑳]\s*(?P<name>.+?)\s*$")
+_FORM_LIST_STEP = re.compile(r"^\s*(\d+)[.)]\s+[^\n]{1,120}(?:신청서|지원서|응모서)\s+일체\s+작성\s*$")
+_INTAKE_HEADING = re.compile(r"^\s*[□■※•]?\s*(?:지원|신청|접수|응모)\s*방법\s*[:：]?\s*$")
+_SIGNING_OPTIONS = re.compile(
+    r"^\s*※?\s*(?P<signing>[^\n]{1,60}?(?:의\s+)?서명)\s*후\s+"
+    r"[^\n]{1,100}첨부\s*(?:하거나|또는|혹은)\s*[^\n]{1,100}(?:스캔본|스캔\s*파일)[^\n]{0,50}제출[^\n]{0,30}$"
+)
+_FILENAME_RULE = re.compile(r'^\s*[-•]\s*제출\s*시,?\s*파일명은\s*["“][^"”\n]{1,160}["”]\s*[.!。]?\s*$')
+
+
+def submission_form_context(paragraphs, index, quote):
+    """Resolve an alias only within a contiguous submission list and its instructions."""
+    match = _FORM_SUBMIT.fullmatch(quote or "")
+    if not match or type(index) is not int or not 0 <= index < len(paragraphs):
+        return None
+    if resolve_evidence_quote(paragraphs, index, quote).paragraph_index != index:
+        return None
+    scope = paragraphs[index]["source_location"]
+    previous = index - 1
+    signing = None
+    if previous >= 0 and _same_text_scope(scope, paragraphs[previous]["source_location"]):
+        signing = _SIGNING_OPTIONS.fullmatch(paragraphs[previous]["text"].strip())
+        if signing:
+            previous -= 1
+    forms = []
+    alias = match["alias"]
+    while previous >= 0 and _same_text_scope(scope, paragraphs[previous]["source_location"]):
+        entry = _FORM_LIST_ROW.fullmatch(paragraphs[previous]["text"])
+        if entry is None:
+            break
+        if entry["name"].endswith(alias) or re.search(r"(?:신청서|지원서|응모서)", entry["name"]):
+            forms.append((previous, entry["name"]))
+        previous -= 1
+    if (len(forms) != 1 or previous < 0
+            or not forms[0][1].endswith(alias)
+            or not _same_text_scope(scope, paragraphs[previous]["source_location"])):
+        return None
+    heading = paragraphs[previous]["text"].strip()
+    if not _DOCUMENT_LIST_HEADING.fullmatch(heading):
+        step = _FORM_LIST_STEP.fullmatch(heading)
+        if (step is None or match["step"] is None or int(step[1]) + 1 != int(match["step"])
+                or previous == 0
+                or not _same_text_scope(scope, paragraphs[previous - 1]["source_location"])
+                or not _INTAKE_HEADING.fullmatch(paragraphs[previous - 1]["text"])):
+            return None
+    return alias, forms[0], signing
 _INTAKE_METHOD = re.compile(
     r"^(?P<section>\d+(?:\.\d+)*[.)])\s*(?:(?:접수|신청|지원|응모)\s*(?:방법|경로))\s*[:：]\s*"
     r"(?P<site>[^:：>()\n]{2,80}?(?:홈페이지|웹사이트|포털|온라인\s*시스템))\s*에서\s*(?:신청|접수|지원|응모)\s*[.。]?$"
@@ -262,6 +312,48 @@ def _document_qualifiers(items, paragraphs):
     return evidence
 
 
+def _submission_qualifiers(documents, actions, paragraphs):
+    evidence = []
+    for action in list(actions):
+        index = _grounded(action, paragraphs)
+        context = submission_form_context(paragraphs, index, action.get("evidence_quote"))
+        if action.get("item_status") != "present" or context is None:
+            continue
+        _, (form_index, form_name), signing = context
+        matches = [
+            item["normalized_value"] for item in documents
+            if item.get("item_status") == "present" and _grounded(item, paragraphs) == form_index
+            and isinstance(item.get("normalized_value"), dict)
+            and item["normalized_value"].get("name") == form_name
+        ]
+        if len(matches) != 1:
+            continue
+        value = matches[0]
+        for note_index, pattern in ((index - 1, _SIGNING_OPTIONS), (index + 1, _FILENAME_RULE)):
+            if not 0 <= note_index < len(paragraphs):
+                continue
+            paragraph = paragraphs[note_index]
+            quote = paragraph["text"].strip()
+            if (not pattern.fullmatch(quote)
+                    or not _same_text_scope(paragraph["source_location"], paragraphs[index]["source_location"])
+                    or resolve_evidence_quote(paragraphs, note_index, quote).paragraph_index != note_index):
+                continue
+            if _add_condition(value, quote):
+                evidence.append({"input_index": note_index, "evidence_quote": quote,
+                                 "source_location": paragraph["source_location"]})
+            if note_index == index - 1 and signing and not any(
+                _grounded(item, paragraphs) == note_index for item in actions
+            ):
+                actions.append({
+                    "item_status": "present", "paragraph_index": note_index,
+                    "source_value": signing["signing"], "evidence_quote": quote,
+                    "normalized_value": {"action": signing["signing"], "actor": "신청자",
+                                         "mandatory": True, "timing_relation": "during_application"},
+                    "review_reasons": [], "review_note": None,
+                })
+    return evidence
+
+
 def preserve_source_qualifiers(fields, paragraphs):
     if (not isinstance(paragraphs, list) or any(
         not isinstance(p, dict) or not isinstance(p.get("text"), str)
@@ -277,5 +369,9 @@ def preserve_source_qualifiers(fields, paragraphs):
         _recover_application_route(methods, paragraphs)
     if isinstance(documents, list) and all(isinstance(item, dict) for item in documents):
         _preserve_split_document_lists(documents, paragraphs)
-        return _document_qualifiers(documents, paragraphs)
+        evidence = _document_qualifiers(documents, paragraphs)
+        actions = fields.get("required_actions")
+        if isinstance(actions, list) and all(isinstance(item, dict) for item in actions):
+            evidence.extend(_submission_qualifiers(documents, actions, paragraphs))
+        return evidence
     return []
